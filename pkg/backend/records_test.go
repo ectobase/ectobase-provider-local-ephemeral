@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -147,6 +148,28 @@ func (f *flaky) Resolve(ctx context.Context, reference, digest string) (v1alpha1
 		return v1alpha1.Image{}, errors.New("connection reset")
 	}
 	return registry{}.Resolve(ctx, reference, digest)
+}
+
+// Whoever gave credentials has to see that they are not used.
+func TestCredentialsAreNotUsed(t *testing.T) {
+	b := backend.New(backend.Options{Client: inMemory(t), Namespace: "records", Images: registry{}})
+	for _, given := range []bool{true, false} {
+		id, src := fmt.Sprintf("vol-%v", given), source("missing:1")
+		if given {
+			src.GetOci().RegistryAuth = &volumeruntimev1alpha1.RegistryAuth{Username: "somebody", Password: "hunter2"}
+		}
+		var info *volumeruntimev1alpha1.VolumeInfo
+		for range 2 {
+			resp, err := b.CreateVolume(t.Context(), &volumeruntimev1alpha1.CreateVolumeRequest{VolumeId: id, SizeBytes: 1 << 20, Source: src})
+			if err != nil {
+				t.Fatal(err)
+			}
+			info = resp.GetVolume()
+		}
+		if info.GetState() != volumeruntimev1alpha1.VolumeState_VOLUME_STATE_FAILED || strings.Contains(info.GetMessage(), "credentials") != given || strings.Contains(info.GetMessage(), "hunter2") {
+			t.Errorf("credentials given: %v; got %v", given, info)
+		}
+	}
 }
 
 func TestRegistryThatDoesNotAnswerIsAskedAgain(t *testing.T) {

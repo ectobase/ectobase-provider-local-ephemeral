@@ -1,0 +1,194 @@
+// Copyright ectobase contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package hostplugin
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/ectobase/ectobase/eri/eristatus"
+
+	"github.com/ectobase/ectobase-provider-local-ephemeral/internal/connection"
+)
+
+// The disk is the image, as large as the volume, and nobody else's: a guest changes
+// neither the image nor another disk.
+func TestDisksOfAnImage(t *testing.T) {
+	h := newHost(t, 20*diskBytes)
+	first, second := h.staged("vol-1", "att-1", 1, "sha256:0a"), h.staged("vol-2", "att-2", 1, "sha256:0a")
+	if err := os.WriteFile(first, []byte("changed by its guest"), 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{second, h.staged("vol-3", "att-3", 1, "sha256:0a")} {
+		raw, err := os.ReadFile(path)
+		if err != nil || len(raw) != diskBytes || !strings.HasPrefix(string(raw), content) {
+			t.Errorf("%s: %d bytes, not those of the image (%v)", path, len(raw), err)
+		}
+	}
+	if fi, err := os.Stat(second); err != nil || fi.Mode().Perm() != 0o660 {
+		t.Errorf("the disk: %v, %v; want mode 0660", fi, err)
+	}
+	if n := h.opts.Puller.(*puller).pulls; n != 1 {
+		t.Errorf("the image was pulled %d times, want once", n)
+	}
+}
+
+// A disk that a process has open is not deleted, and the attachment never comes back.
+func TestUnstageOfADiskInUse(t *testing.T) {
+	h := newHost(t, 20*diskBytes)
+	path := h.staged("vol-1", "att-1", 1, "")
+	guest, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.unstage("vol-1", "att-1", 1); status.Code(err) != codes.Unavailable {
+		t.Fatalf("Unstage of a disk in use: %v, want Unavailable", err)
+	}
+	h.start()
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("the disk in use is gone: %v", err)
+	}
+	if _, err := h.stage(h.request("vol-1", "att-1", 1, "")); err == nil {
+		t.Fatal("the attachment that is being unstaged was staged")
+	}
+	if err := guest.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h.unstaged("vol-1", "att-1", 1)
+	if left := h.files("disks"); len(left) > 0 {
+		t.Fatalf("disks left: %v", left)
+	}
+}
+
+// What a killed plugin left without a record goes at the next start, and so does every
+// disk after a reboot, also if the loss of power broke the records.
+func TestStartDeletesWhatIsOver(t *testing.T) {
+	h := newHost(t, 20*diskBytes)
+	kept := h.staged("vol-1", "att-1", 1, "sha256:0a")
+	for _, name := range []string{h.p.disk("att-2"), h.p.images.path("sha256:0b") + partial} {
+		if err := os.WriteFile(name, []byte("half of it"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.start()
+	if left := h.files("disks"); len(left) != 1 || left[0] != filepath.Base(kept) {
+		t.Fatalf("disks after a restart of the plugin: %v, want that of att-1", left)
+	}
+	if err := os.WriteFile(h.p.recordsFile(), []byte("\x00\x00"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.reboot()
+	if left := h.files("disks"); len(left) != 0 {
+		t.Fatalf("disks after a reboot: %v", left)
+	}
+	if left := h.files("images"); len(left) != 1 {
+		t.Fatalf("images after a reboot: %v, want the one that was complete", left)
+	}
+	if err := h.p.ready(t.Context()); err != nil {
+		t.Fatalf("after a reboot: %v", err)
+	}
+}
+
+// Cached images make room for a disk, the ones not used for longest first. A refusal
+// deletes none.
+func TestImagesMakeRoom(t *testing.T) {
+	h := newHost(t, 2*diskBytes+2*mib)
+	h.staged("vol-1", "att-1", 1, "sha256:0a")
+	h.unstaged("vol-1", "att-1", 1)
+	h.staged("vol-2", "att-2", 1, "sha256:0b")
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(h.p.images.path("sha256:0a"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	h.staged("vol-3", "att-3", 1, "sha256:0b") // Two disks and two images: full.
+	large := h.request("vol-4", "att-4", 1, "")
+	large.Connection.Attributes = connection.Attributes{SizeBytes: diskBytes + mib}.Map()
+	if _, err := h.stage(large); eristatus.Reason(err) != eristatus.ReasonInsufficientCapacity {
+		t.Fatalf("a disk that does not fit without any image: %v, want INSUFFICIENT_CAPACITY", err)
+	}
+	if got := h.files("images"); len(got) != 2 {
+		t.Fatalf("a refusal left the images %v, want both", got)
+	}
+	h.unstaged("vol-3", "att-3", 1)
+	h.staged("vol-5", "att-5", 1, "sha256:0c")
+	if got := fmt.Sprint(h.files("images")); got != "[sha256-0b.raw sha256-0c.raw]" {
+		t.Fatalf("images: %s, want 0a gone", got)
+	}
+}
+
+// While an image is pulled its room is taken, and other disks do not wait for it.
+func TestPull(t *testing.T) {
+	h := newHost(t, diskBytes+mib)
+	p := &puller{hold: make(chan struct{}), err: errors.New("the registry is away")}
+	h.opts.Puller = p
+	h.start()
+	req := h.request("vol-1", "att-1", 1, "sha256:0a")
+	pulling := func() string {
+		t.Helper()
+		_, err := h.p.Stage(t.Context(), req)
+		if status.Code(err) != codes.Unavailable {
+			t.Fatalf("Stage while the image is pulled: %v, want Unavailable", err)
+		}
+		return status.Convert(err).Message()
+	}
+	pulling()
+	pulling()
+	h.staged("vol-2", "att-2", 1, "")
+	h.unstaged("vol-2", "att-2", 1)
+	large := h.request("vol-3", "att-3", 1, "")
+	large.Connection.Attributes = connection.Attributes{SizeBytes: diskBytes + mib}.Map()
+	if _, err := h.stage(large); eristatus.Reason(err) != eristatus.ReasonInsufficientCapacity {
+		t.Fatalf("a disk that takes the room of the pull: %v, want INSUFFICIENT_CAPACITY", err)
+	}
+	close(p.hold)
+	for !strings.Contains(pulling(), "the registry is away") {
+		time.Sleep(time.Millisecond)
+	}
+	h.opts.Puller = &puller{}
+	h.start()
+	h.staged("vol-1", "att-1", 1, "sha256:0a")
+	if got := h.files("images"); len(got) != 1 {
+		t.Fatalf("images: %v, want one", got)
+	}
+}
+
+func TestFileSystemWithoutClones(t *testing.T) {
+	h := newHost(t, 0)
+	h.opts.clone = func(*os.File, *os.File) error { return unix.EOPNOTSUPP }
+	if _, err := New(h.opts); err == nil || !strings.Contains(err.Error(), "XFS or btrfs") {
+		t.Fatalf("New: %v", err)
+	}
+}
+
+// TestClone is of the real clone, in the directory that LOCAL_EPHEMERAL_TEST_DIR names,
+// on XFS or btrfs.
+func TestClone(t *testing.T) {
+	dir := os.Getenv("LOCAL_EPHEMERAL_TEST_DIR")
+	if dir == "" {
+		t.Skip("LOCAL_EPHEMERAL_TEST_DIR is not set")
+	}
+	h := newHost(t, 0)
+	h.opts.Dir, h.opts.clone = filepath.Join(dir, "clone-test"), nil
+	h.start()
+	path := h.staged("vol-1", "att-1", 1, "sha256:0a")
+	if raw, err := os.ReadFile(path); err != nil || len(raw) != diskBytes || !strings.HasPrefix(string(raw), content) {
+		t.Fatalf("the disk has %d bytes, not those of the image (%v)", len(raw), err)
+	}
+	if err := os.WriteFile(path, []byte("changed"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(h.p.images.path("sha256:0a")); err != nil || !strings.HasPrefix(string(raw), content) {
+		t.Fatalf("the image changed with the disk (%v)", err)
+	}
+	h.unstaged("vol-1", "att-1", 1)
+}

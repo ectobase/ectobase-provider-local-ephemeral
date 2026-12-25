@@ -6,7 +6,6 @@ package backend
 import (
 	"context"
 	"math"
-	"strconv"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -17,14 +16,8 @@ import (
 	"github.com/ectobase/ectobase/eri/subject"
 
 	"github.com/ectobase/ectobase-provider-local-ephemeral/api/v1alpha1"
+	"github.com/ectobase/ectobase-provider-local-ephemeral/internal/connection"
 	"github.com/ectobase/ectobase-provider-local-ephemeral/internal/version"
-)
-
-// The attributes of a connection: what the host's plugin makes the disk of.
-const (
-	AttributeSize      = "sizeBytes"
-	AttributeReference = "imageReference"
-	AttributeDigest    = "imageDigest"
 )
 
 // Delegate gives a cell a range of the volume's epochs.
@@ -70,12 +63,11 @@ func (b *Backend) Publish(ctx context.Context, req *volumeruntimev1alpha1.Publis
 		if a.ReadOnly != req.GetReadOnly() {
 			return eristatus.Conflict("attachment %s is published with read_only %v", a.ID, a.ReadOnly)
 		}
-		resp.Connection = &corev1alpha1.VolumeConnection{Driver: version.Driver, Handle: v.id,
-			Attributes: map[string]string{AttributeSize: strconv.FormatInt(a.SizeBytes, 10)}}
+		disk := connection.Attributes{SizeBytes: a.SizeBytes}
 		if i := v.obj.Spec.Image; i != nil {
-			resp.Connection.Attributes[AttributeReference] = v.obj.Spec.Source.Reference
-			resp.Connection.Attributes[AttributeDigest] = i.Digest
+			disk.Reference, disk.Digest, disk.ImageBytes = v.obj.Spec.Source.Reference, i.Digest, i.VirtualSizeBytes
 		}
+		resp.Connection = &corev1alpha1.VolumeConnection{Driver: version.Driver, Handle: v.id, Attributes: disk.Map()}
 		return nil
 	})
 }

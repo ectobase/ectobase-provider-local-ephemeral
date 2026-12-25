@@ -88,6 +88,10 @@ func (b *Backend) CreateVolume(ctx context.Context, req *volumeruntimev1alpha1.C
 	rctx, cancel := context.WithTimeout(ctx, resolveTimeout)
 	defer cancel()
 	image, rerr := b.images.Resolve(rctx, src.Reference, src.Digest)
+	unused := ""
+	if req.GetSource().GetOci().GetRegistryAuth() != nil {
+		unused = " (the credentials given for the registry are not used: this provider takes only images that anybody may pull)"
+	}
 	if ctx.Err() != nil {
 		return nil, status.FromContextError(ctx.Err()).Err()
 	}
@@ -99,11 +103,11 @@ func (b *Backend) CreateVolume(ctx context.Context, req *volumeruntimev1alpha1.C
 		var final *SourceError
 		switch {
 		case errors.As(rerr, &final):
-			spec.State, spec.Reason, spec.Message = v1alpha1.VolumeFailed, final.Reason, final.Message
+			spec.State, spec.Reason, spec.Message = v1alpha1.VolumeFailed, final.Reason, final.Message+unused
 		case rerr != nil && time.Since(created) > resolveFor:
-			spec.State, spec.Message = v1alpha1.VolumeFailed, "gave up after "+resolveFor.String()+": "+rerr.Error()
+			spec.State, spec.Message = v1alpha1.VolumeFailed, "gave up after "+resolveFor.String()+": "+rerr.Error()+unused
 		case rerr != nil:
-			spec.Message = rerr.Error()
+			spec.Message = rerr.Error() + unused
 		case image.VirtualSizeBytes > size:
 			spec.State, spec.Reason = v1alpha1.VolumeFailed, eristatus.ReasonSourceTooLarge
 			spec.Message = fmt.Sprintf("the disk in the image has %d bytes, more than the %d of the volume", image.VirtualSizeBytes, size)
@@ -127,7 +131,7 @@ func (b *Backend) source(s *volumeruntimev1alpha1.VolumeSource) (*v1alpha1.Sourc
 		return nil, status.Error(codes.InvalidArgument, "the OCI volume source needs a reference")
 	default:
 		// The credentials are not used: the hosts pull, and nobody may keep credentials
-		// for them.
+		// for them. They cannot be refused here, as they are no part of the source.
 		return &v1alpha1.Source{Reference: oci.GetReference(), Digest: oci.GetDigest()}, nil
 	}
 }
