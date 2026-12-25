@@ -34,6 +34,11 @@ func TestHost(t *testing.T) {
 	if base == "" {
 		t.Skip("LOCAL_EPHEMERAL_TEST_DIR is not set")
 	}
+	dir, err := os.MkdirTemp(base, "host-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	reg, err := ocidisktest.Start(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +53,7 @@ func TestHost(t *testing.T) {
 	}
 
 	run, endpoint := t.TempDir(), "unix://"+filepath.Join(t.TempDir(), "plugin.sock")
-	c, err := parseFlags([]string{"--endpoint=" + endpoint, "--dir=" + filepath.Join(base, "host-test"), "--run-dir=" + run, "--plain-http-registry=" + reg.Host})
+	c, err := parseFlags([]string{"--endpoint=" + endpoint, "--dir=" + dir, "--run-dir=" + run, "--plain-http-registry=" + reg.Host})
 	if err != nil {
 		t.Fatal(err)
 	}

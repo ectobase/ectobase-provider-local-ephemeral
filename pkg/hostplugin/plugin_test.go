@@ -312,12 +312,19 @@ func TestFileSystemWithoutClones(t *testing.T) {
 // TestClone is of the real clone, in the directory that LOCAL_EPHEMERAL_TEST_DIR names,
 // on XFS or btrfs.
 func TestClone(t *testing.T) {
-	dir := os.Getenv("LOCAL_EPHEMERAL_TEST_DIR")
-	if dir == "" {
+	base := os.Getenv("LOCAL_EPHEMERAL_TEST_DIR")
+	if base == "" {
 		t.Skip("LOCAL_EPHEMERAL_TEST_DIR is not set")
 	}
+	dir, err := os.MkdirTemp(base, "clone-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	h := newHost(t, 0)
-	h.opts.Dir, h.opts.clone = filepath.Join(dir, "clone-test"), nil
+	// Another directory for the disks is another host, with a run directory of its own: the
+	// first one has the mark that a plugin began in this boot.
+	h.opts.Dir, h.opts.RunDir, h.opts.clone = dir, t.TempDir(), nil
 	h.start()
 	path := h.staged("vol-1", "att-1", 1, "sha256:0a")
 	if raw, err := os.ReadFile(path); err != nil || len(raw) != diskBytes || !strings.HasPrefix(string(raw), content) {

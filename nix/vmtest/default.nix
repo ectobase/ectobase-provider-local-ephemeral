@@ -25,13 +25,15 @@ pkgs.testers.runNixOSTest {
     assert tests, f"no tests in {bindir}"
     for t in tests:
         host.copy_from_host(f"{bindir}/{t}", f"/root/{t}")
+    failed = []
     for fs, disk in (("xfs", "/dev/vdb"), ("btrfs", "/dev/vdc")):
         host.succeed(f"mkfs.{fs} {disk} && mkdir -p /mnt/{fs} && mount {disk} /mnt/{fs}")
         for t in tests:
-            with subtest(f"{t} on {fs}"):
-                out = host.succeed(f"cd /tmp && LOCAL_EPHEMERAL_TEST_DIR=/mnt/{fs} PATH={path}:$PATH /root/{t} -test.v -test.count=1 -test.timeout=10m -test.run '^(TestClone|TestHost)$' 2>&1")
-                host.log(out)
-                # A test that was skipped shows nothing.
-                assert "--- PASS: Test" in out and "--- SKIP" not in out, f"{t} did not run"
+            status, out = host.execute(f"cd /tmp && LOCAL_EPHEMERAL_TEST_DIR=/mnt/{fs} PATH={path}:$PATH /root/{t} -test.v -test.count=1 -test.timeout=10m -test.run '^(TestClone|TestHost)$' 2>&1")
+            host.log(f"=== {t} on {fs} (exit {status}) ===\n{out}")
+            # A test that was skipped shows nothing.
+            if status != 0 or "--- PASS: Test" not in out or "--- SKIP" in out:
+                failed.append(f"{t} on {fs}")
+    assert not failed, f"failed: {failed}"
   '';
 }
