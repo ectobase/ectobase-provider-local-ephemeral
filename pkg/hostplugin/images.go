@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,23 +40,36 @@ const partial = ".part"
 // The Plugin's mu guards it.
 type cache struct {
 	p *Plugin
-	// pulls are those that run, and those that failed and that no Stage heard of yet.
-	pulls map[string]*pull
+	// pulls has the room that each running pull takes, by digest.
+	pulls map[string]int64
+	// failed are the images whose last pull failed. By reference too, so that one that names
+	// a bad registry does not delay the same image from a good one.
+	failed map[source]failure
 
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 }
 
-// pull is one image on its way.
-type pull struct {
-	bytes int64
-	done  bool
+type source struct{ reference, digest string }
+
+// failure is what went wrong with an image, and when it is pulled again.
+type failure struct {
 	err   error
+	wait  time.Duration
+	again time.Time
 }
 
+// A failed pull waits, so that a broken image is not downloaded without end: firstWait, and
+// after each further failure twice as long, up to maxWait. A failure is forgotten when nobody
+// asked for the image for maxWait after that.
+const (
+	firstWait = 10 * time.Second
+	maxWait   = 10 * time.Minute
+)
+
 func (c *cache) init(p *Plugin) {
-	c.p, c.pulls = p, map[string]*pull{}
+	c.p, c.pulls, c.failed = p, map[string]int64{}, map[source]failure{}
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	left, _ := filepath.Glob(filepath.Join(p.imagesDir(), "*"+partial))
 	for _, f := range left {
@@ -73,38 +87,55 @@ func (c *cache) path(digest string) string {
 }
 
 func (c *cache) pulling(digest string) bool {
-	return c.pulls[digest] != nil && !c.pulls[digest].done
+	_, yes := c.pulls[digest]
+	return yes
 }
 
-// pull starts to pull the image of a, unless it is on its way, and says so: Unavailable,
-// with what went wrong the last time. Core repeats the Stage.
-func (c *cache) pull(a connection.Attributes) error {
-	last := c.pulls[a.Digest]
-	if last != nil && !last.done {
-		return status.Errorf(codes.Unavailable, "the host is pulling the image %s", a.Reference)
+// waiting is Unavailable, with what went wrong the last time, while a must not be pulled
+// again yet.
+func (c *cache) waiting(a connection.Attributes) error {
+	now := c.p.opts.now()
+	maps.DeleteFunc(c.failed, func(_ source, f failure) bool { return now.After(f.again.Add(maxWait)) })
+	if f, ok := c.failed[source{a.Reference, a.Digest}]; ok && now.Before(f.again) {
+		return status.Errorf(codes.Unavailable, "pulling the image %s failed, and is tried again from %s: %s", a.Reference, f.again.UTC().Format(time.RFC3339), ocidisk.PublicError(f.err))
 	}
-	now := &pull{bytes: a.PullBytes}
-	c.pulls[a.Digest] = now
-	c.wg.Go(func() {
-		start := time.Now()
-		err := c.fetch(a)
-		c.p.mu.Lock()
-		defer c.p.mu.Unlock()
-		if now.done, now.err = true, err; err == nil {
+	return nil
+}
+
+// pull starts to pull the image of a, unless it is on its way, and says so: Unavailable.
+// Core repeats the Stage.
+func (c *cache) pull(a connection.Attributes) error {
+	src := source{a.Reference, a.Digest}
+	if !c.pulling(a.Digest) {
+		c.pulls[a.Digest] = a.PullBytes
+		c.wg.Go(func() {
+			start := time.Now()
+			err := c.fetch(a)
+			c.p.mu.Lock()
+			defer c.p.mu.Unlock()
+			// Together, or its room would count twice for a moment.
 			delete(c.pulls, a.Digest)
-			c.p.opts.Log.Info("pulled an image", "image", a.Reference, "digest", a.Digest, "bytes", a.ImageBytes, "took", time.Since(start))
-			return
-		}
-		c.p.opts.Log.Warn("pulling an image failed", "image", a.Reference, "digest", a.Digest, "error", err)
-	})
-	if last != nil {
-		return status.Errorf(codes.Unavailable, "pulling the image %s failed, and is tried again: %s", a.Reference, ocidisk.PublicError(last.err))
+			if err == nil {
+				err = os.Rename(c.path(a.Digest)+partial, c.path(a.Digest))
+			}
+			if err == nil {
+				delete(c.failed, src)
+				c.p.opts.Log.Info("pulled an image", "image", a.Reference, "digest", a.Digest, "bytes", a.ImageBytes, "took", time.Since(start))
+				return
+			}
+			wait := min(max(2*c.failed[src].wait, firstWait), maxWait)
+			c.failed[src] = failure{err: err, wait: wait, again: c.p.opts.now().Add(wait)}
+			c.p.opts.Log.Warn("pulling an image failed", "image", a.Reference, "digest", a.Digest, "wait", wait, "error", err)
+		})
+	}
+	if f, ok := c.failed[src]; ok {
+		return status.Errorf(codes.Unavailable, "pulling the image %s failed, and is tried again now: %s", a.Reference, ocidisk.PublicError(f.err))
 	}
 	return status.Errorf(codes.Unavailable, "the host is pulling the image %s", a.Reference)
 }
 
-// fetch pulls the image of a into the cache. It is synced before it has its name: unlike
-// the disks it is used after a loss of power.
+// fetch pulls the image of a into the cache, under its name with partial. It is synced
+// before it gets the right one: unlike the disks it is used after a loss of power.
 func (c *cache) fetch(a connection.Attributes) (err error) {
 	path := c.path(a.Digest)
 	scratch := path + ".scratch" + partial
@@ -112,6 +143,7 @@ func (c *cache) fetch(a connection.Attributes) (err error) {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
+	_ = os.Remove(path + partial)
 	f, err := os.OpenFile(path+partial, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
@@ -129,10 +161,7 @@ func (c *cache) fetch(a connection.Attributes) (err error) {
 	} else if fi.Size() != a.ImageBytes {
 		return fmt.Errorf("the disk in it has %d bytes, and its manifest says %d", fi.Size(), a.ImageBytes)
 	}
-	if err := f.Sync(); err != nil {
-		return err
-	}
-	return os.Rename(path+partial, path)
+	return f.Sync()
 }
 
 // shrink deletes images until they take no more than room, those used longest ago first,
@@ -140,9 +169,9 @@ func (c *cache) fetch(a connection.Attributes) (err error) {
 // deletes none, and returns full with the bytes of the images that have to stay.
 func (c *cache) shrink(room int64, keep string, full func(images int64) error) error {
 	var stay int64
-	for digest, p := range c.pulls {
-		if !p.done && digest != keep {
-			stay += p.bytes
+	for digest, bytes := range c.pulls {
+		if digest != keep {
+			stay += bytes
 		}
 	}
 	files, err := filepath.Glob(filepath.Join(c.p.imagesDir(), "*.raw"))

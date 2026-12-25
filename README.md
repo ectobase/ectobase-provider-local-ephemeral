@@ -21,7 +21,8 @@ anything else use a persistent volume, for example of
 - **The first VM of an image waits on each host** until the host has pulled the image. Later disks are
   clones of it, made at once. Images that no VM needed for the longest time are deleted when there is no room.
 - **An image that turns out to be damaged** only when a host pulls it, as its content does not match its
-  digest, say, is pulled again and again. The VM waits, and its message says what is wrong.
+  digest, say, is pulled again after 10 seconds, and then after waits that double up to 10 minutes. The VM waits, and
+  its message says what is wrong.
 
 ## Images
 

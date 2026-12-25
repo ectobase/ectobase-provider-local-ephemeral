@@ -22,6 +22,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/sys/unix"
 	"google.golang.org/grpc"
@@ -59,9 +60,10 @@ type Options struct {
 	Log *slog.Logger
 
 	// clone makes dst share the content of src; tests replace it, where the file system
-	// cannot. bootID reads the id of the host's boot.
+	// cannot. bootID reads the id of the host's boot. now is the time.
 	clone  func(dst, src *os.File) error
 	bootID func() (string, error)
+	now    func() time.Time
 }
 
 // Plugin is the VolumePlugin of a host.
@@ -93,6 +95,9 @@ func New(o Options) (*Plugin, error) {
 	}
 	if o.clone == nil {
 		o.clone = func(dst, src *os.File) error { return unix.IoctlFileClone(int(dst.Fd()), int(src.Fd())) }
+	}
+	if o.now == nil {
+		o.now = time.Now
 	}
 	if o.bootID == nil {
 		o.bootID = kernelBootID
@@ -280,6 +285,9 @@ func (p *Plugin) prepare(id string, a connection.Attributes) (image string, err 
 		return "", eristatus.Unsupported("this host pulls no images")
 	}
 	if !p.images.pulling(a.Digest) {
+		if err := p.images.waiting(a); err != nil {
+			return "", err
+		}
 		if err := p.fit(id, a.SizeBytes+a.PullBytes, a.Digest); err != nil {
 			return "", err
 		}

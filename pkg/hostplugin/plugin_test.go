@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/ectobase/ectobase/eri/eristatus"
+	volumepluginv1alpha1 "github.com/ectobase/ectobase/eri/gen/ectobase/eri/volumeplugin/v1alpha1"
 	"github.com/ectobase/ectobase/pkg/ocidisk"
 
 	"github.com/ectobase/ectobase-provider-local-ephemeral/internal/connection"
@@ -234,6 +235,69 @@ func TestPull(t *testing.T) {
 	h.staged("vol-1", "att-1", 1, "sha256:0a")
 	if got := h.files("images"); len(got) != 1 {
 		t.Fatalf("images: %v, want one", got)
+	}
+}
+
+// A broken image is not downloaded without end. The wait takes no room, and holds only for
+// that image from that registry.
+func TestWaitAfterAFailedPull(t *testing.T) {
+	h := newHost(t, diskBytes+mib)
+	p, now := &puller{err: errors.New("broken")}, time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	h.opts.Puller, h.opts.now = p, func() time.Time { return now }
+	h.start()
+	// stage returns the message once no pull runs any more.
+	stage := func(req *volumepluginv1alpha1.StageRequest) string {
+		t.Helper()
+		_, err := h.p.Stage(t.Context(), req)
+		h.p.images.wg.Wait()
+		if err != nil && status.Code(err) != codes.Unavailable {
+			t.Fatalf("Stage: %v, want Unavailable", err)
+		}
+		return status.Convert(err).Message()
+	}
+	bad := h.request("vol-1", "att-1", 1, "sha256:0a")
+	for n, wait := range []time.Duration{10 * time.Second, 20 * time.Second, 40 * time.Second, 80 * time.Second, 160 * time.Second, 320 * time.Second, 10 * time.Minute, 10 * time.Minute} {
+		stage(bad)
+		if p.pulls != n+1 {
+			t.Fatalf("%d pulls after %d waits", p.pulls, n)
+		}
+		again := now.Add(wait)
+		now = again.Add(-time.Second)
+		if msg, want := stage(bad), "is tried again from "+again.Format(time.RFC3339)+": broken"; p.pulls != n+1 || !strings.Contains(msg, want) {
+			t.Fatalf("a second before the end of wait %d: %d pulls, message %q, want %q", n, p.pulls, msg, want)
+		}
+		now = again
+	}
+
+	stage(bad)
+	h.staged("vol-2", "att-2", 1, "") // of the room that the pull had
+	h.unstaged("vol-2", "att-2", 1)
+	p.err = nil
+	good := h.request("vol-3", "att-3", 1, "sha256:0a")
+	good.Connection.Attributes["imageReference"] = "good.example/disk"
+	if stage(good); len(h.files("images")) != 1 {
+		t.Fatal("the same image from another registry waits too")
+	}
+
+	// A success, and that nobody asks any more, end the record of a failure.
+	h = newHost(t, 2*diskBytes)
+	h.opts.Puller, h.opts.now = p, func() time.Time { return now }
+	h.start()
+	p.err = errors.New("broken")
+	stage(bad)
+	stage(h.request("vol-4", "att-4", 1, "sha256:0b"))
+	if n := len(h.p.images.failed); n != 2 {
+		t.Fatalf("%d failures on record, want 2", n)
+	}
+	now, p.err = now.Add(firstWait), nil
+	stage(bad)
+	if n := len(h.p.images.failed); n != 1 {
+		t.Fatalf("%d failures on record after a success, want 1", n)
+	}
+	now = now.Add(maxWait + time.Second)
+	stage(h.request("vol-5", "att-5", 1, "sha256:0c"))
+	if n := len(h.p.images.failed); n != 0 {
+		t.Fatalf("%d failures on record that nobody asks about", n)
 	}
 }
 
