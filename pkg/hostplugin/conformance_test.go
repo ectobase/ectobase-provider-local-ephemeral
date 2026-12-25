@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"google.golang.org/grpc"
@@ -24,35 +23,32 @@ import (
 
 func TestConformance(t *testing.T) {
 	h := newHost(t, 40*diskBytes)
-	var mu sync.Mutex // Held during a restart, which a call then waits for.
-	var lis *bufconn.Listener
+	// plugin is what the suite calls. Each restart gives it a new connection, as a client
+	// may notice only after its next call that the old one ended.
+	var plugin struct{ *grpc.ClientConn }
 	var srv *grpc.Server
 	serve := func() {
-		lis, srv = bufconn.Listen(mib), grpc.NewServer()
+		lis := bufconn.Listen(mib)
+		srv = grpc.NewServer()
 		h.p.Register(srv)
-		go func(s *grpc.Server, l net.Listener) { _ = s.Serve(l) }(srv, lis)
+		go func(s *grpc.Server) { _ = s.Serve(lis) }(srv)
+		var err error
+		if plugin.ClientConn, err = grpc.NewClient("passthrough:///plugin", grpc.WithTransportCredentials(insecure.NewCredentials()),
+			grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) })); err != nil {
+			t.Fatal(err)
+		}
 	}
+	stop := func() { _ = plugin.Close(); srv.Stop() }
 	serve()
+	t.Cleanup(func() { stop() })
 	restart := func(t *testing.T) {
 		t.Helper()
-		mu.Lock()
-		defer mu.Unlock()
-		srv.Stop()
+		stop()
 		h.start()
 		serve()
 	}
-	conn, err := grpc.NewClient("passthrough:///plugin", grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			return lis.DialContext(ctx)
-		}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close(); srv.Stop() })
 	conformance.VolumePlugin(t, conformance.VolumePluginFixture{
-		Dial: func(*testing.T) grpc.ClientConnInterface { return conn },
+		Dial: func(*testing.T) grpc.ClientConnInterface { return &plugin },
 		NewConnection: func(_ *testing.T, volumeID, attachmentID string) *corev1alpha1.VolumeConnection {
 			c := h.request(volumeID, attachmentID, 1, "").GetConnection()
 			c.Credential = []byte("a secret nobody needs, of " + next())

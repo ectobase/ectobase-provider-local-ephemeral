@@ -99,6 +99,63 @@ func TestStartDeletesWhatIsOver(t *testing.T) {
 	}
 }
 
+// A directory with files of somebody else, which has no records, is left alone.
+func TestForeignDirectory(t *testing.T) {
+	for _, sub := range []string{"disks", "images"} {
+		h := newHost(t, 20*diskBytes)
+		h.opts.Dir, h.opts.RunDir = t.TempDir(), t.TempDir()
+		foreign := filepath.Join(h.opts.Dir, sub, "somebody's.raw")
+		if err := errors.Join(os.Mkdir(filepath.Dir(foreign), 0o700), os.WriteFile(foreign, []byte("dear to somebody"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 { // The first refusal leaves nothing that makes the directory ours.
+			if _, err := New(h.opts); err == nil || !strings.Contains(err.Error(), filepath.Dir(foreign)) || !strings.Contains(err.Error(), "--dir") {
+				t.Fatalf("New in a directory with foreign %s: %v", sub, err)
+			}
+		}
+		if raw, err := os.ReadFile(foreign); err != nil || string(raw) != "dear to somebody" {
+			t.Fatalf("the foreign file: %q, %v", raw, err)
+		}
+		if fi, err := os.Stat(filepath.Dir(foreign)); err != nil || fi.Mode().Perm() != 0o700 {
+			t.Fatalf("the foreign directory: %v, %v; want mode 0700 as before", fi, err)
+		}
+	}
+}
+
+// The disks of guests stay when both the records and the mark of the boot are gone.
+func TestNeitherRecordsNorMark(t *testing.T) {
+	h := newHost(t, 20*diskBytes)
+	path := h.staged("vol-1", "att-1", 1, "")
+	if err := errors.Join(os.Remove(h.p.recordsFile()), os.Remove(h.p.bootFile())); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(h.opts); err == nil {
+		t.Fatal("New began anew beside the disks of guests")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Only what looks like a disk is ever deleted.
+func TestStartDeletesOnlyDisks(t *testing.T) {
+	h := newHost(t, 20*diskBytes)
+	h.staged("vol-1", "att-1", 1, "")
+	for _, err := range []error{
+		os.WriteFile(filepath.Join(h.p.disksDir(), "notes.txt"), nil, 0o600),
+		os.Mkdir(filepath.Join(h.p.disksDir(), "dir.raw"), 0o700),
+		os.Symlink("/dev/null", filepath.Join(h.p.disksDir(), "link.raw")),
+	} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.reboot()
+	if got := fmt.Sprint(h.files("disks")); got != "[dir.raw link.raw notes.txt]" {
+		t.Fatalf("left after a reboot: %s; want all but the disk", got)
+	}
+}
+
 // Cached images make room for a disk, the ones not used for longest first. A refusal
 // deletes none.
 func TestImagesMakeRoom(t *testing.T) {

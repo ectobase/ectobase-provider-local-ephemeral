@@ -146,9 +146,12 @@ func (c *cache) shrink(room int64, keep string, full func(images int64) error) e
 	}
 	var spare []cached
 	for _, f := range files {
-		fi, err := os.Stat(f)
+		fi, err := os.Lstat(f)
 		if err != nil {
 			return status.Errorf(codes.Unavailable, "the cached image %s: %v", f, err)
+		}
+		if !fi.Mode().IsRegular() {
+			continue
 		}
 		if keep != "" && f == c.path(keep) {
 			stay += fi.Size()

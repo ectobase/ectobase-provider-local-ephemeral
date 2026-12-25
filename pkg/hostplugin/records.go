@@ -47,7 +47,39 @@ func (p *Plugin) bootFile() string {
 	return filepath.Join(p.opts.RunDir, "local-ephemeral-volumeplugin.boot")
 }
 
-// load reads the records of this boot, and deletes every disk that is not on them.
+// begun reports whether the plugin began before in this boot.
+func (p *Plugin) begun() (bool, error) {
+	last, err := os.ReadFile(p.bootFile())
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return string(last) == p.boot, err
+}
+
+// ours is an error if Dir may be somebody else's: it has files where the plugin keeps disks
+// and images, and deletes them, but no records. The records file, whatever is in it, shows
+// that the plugin worked here, as it is there before the first disk (load).
+func (p *Plugin) ours() error {
+	if _, err := os.Lstat(p.recordsFile()); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if begun, err := p.begun(); begun || err != nil {
+		return err // Their records are lost, and load leaves them alone.
+	}
+	for _, dir := range []string{p.disksDir(), p.imagesDir()} {
+		files, err := os.ReadDir(dir)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if len(files) > 0 {
+			return fmt.Errorf("%s has files (%s, ...) but %s is missing, so they may not be this plugin's, which would delete them; give another directory (--dir), or, if they are old local ephemeral disks and no VM uses them, delete them by hand", dir, files[0].Name(), p.recordsFile())
+		}
+	}
+	return nil
+}
+
+// load reads the records of this boot, and deletes every disk that is not on them. It
+// writes them in any case, so that they are there before the first disk (ours).
 func (p *Plugin) load() error {
 	p.records = &records{}
 	raw, err := os.ReadFile(p.recordsFile())
@@ -57,11 +89,11 @@ func (p *Plugin) load() error {
 	// After a loss of power the file may be anything: then it is not of this boot.
 	broken := json.Unmarshal(raw, p.records)
 	if broken != nil || p.records.BootID != p.boot {
-		last, err := os.ReadFile(p.bootFile())
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		begun, err := p.begun()
+		if err != nil {
 			return err
 		}
-		if string(last) == p.boot {
+		if begun {
 			p.lost = true
 			p.opts.Log.Error("the records of this boot are missing: serving nothing until the host restarts", "file", p.recordsFile(), "error", broken)
 			return nil
@@ -80,12 +112,13 @@ func (p *Plugin) load() error {
 	for id, a := range p.records.Attachments {
 		keep[p.disk(id)] = !a.Released
 	}
-	files, err := filepath.Glob(filepath.Join(p.disksDir(), "*"))
+	files, err := os.ReadDir(p.disksDir())
 	if err != nil {
 		return err
 	}
-	for _, f := range files {
-		if keep[f] {
+	for _, file := range files {
+		f := filepath.Join(p.disksDir(), file.Name())
+		if keep[f] || !file.Type().IsRegular() || filepath.Ext(f) != ".raw" {
 			continue
 		}
 		if err := os.Remove(f); err != nil {

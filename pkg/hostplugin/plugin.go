@@ -98,6 +98,13 @@ func New(o Options) (*Plugin, error) {
 		o.bootID = kernelBootID
 	}
 	p := &Plugin{opts: o, tracker: subject.NewTracker(subject.NodeTier)}
+	var err error
+	if p.boot, err = o.bootID(); err != nil {
+		return nil, fmt.Errorf("reading the boot id: %w", err)
+	}
+	if err := p.ours(); err != nil {
+		return nil, err
+	}
 	// The hypervisor may run as another user, and has to reach the disks by their names.
 	for _, dir := range []string{o.Dir, p.disksDir()} {
 		if err := errors.Join(os.MkdirAll(dir, 0o711), os.Chmod(dir, 0o711)); err != nil {
@@ -116,10 +123,6 @@ func New(o Options) (*Plugin, error) {
 			return nil, fmt.Errorf("reading the size of the file system of %s: %w", o.Dir, err)
 		}
 		p.opts.Capacity = int64(st.Blocks) * st.Bsize / 100 * 95
-	}
-	var err error
-	if p.boot, err = o.bootID(); err != nil {
-		return nil, fmt.Errorf("reading the boot id: %w", err)
 	}
 	if err := p.load(); err != nil {
 		return nil, err
