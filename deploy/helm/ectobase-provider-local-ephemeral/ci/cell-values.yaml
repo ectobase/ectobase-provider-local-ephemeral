@@ -1,0 +1,10 @@
+# In a cell: the hosts are the nodes with a label.
+volumeplugin:
+  enabled: true
+  nodeSelector:
+    ectobase.dev/local-ephemeral: "true"
+  tolerations:
+    - {key: ectobase.dev/host, operator: Exists}
+  flags:
+    capacity: 800Gi
+    disk-group: "64055"

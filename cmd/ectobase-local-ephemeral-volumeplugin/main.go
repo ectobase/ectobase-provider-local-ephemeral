@@ -62,7 +62,8 @@ type config struct {
 	options  hostplugin.Options
 }
 
-func parseFlags(args []string) (*config, error) {
+// newFlagSet returns the binary's flags, and a function that checks them once parsed.
+func newFlagSet() (*flag.FlagSet, func() (*config, error)) {
 	fs := flag.NewFlagSet("ectobase-local-ephemeral-volumeplugin", flag.ContinueOnError)
 	c := &config{}
 	o := &c.options
@@ -76,31 +77,38 @@ func parseFlags(args []string) (*config, error) {
 	fs.StringVar(&c.puller.Tools.Prlimit, "prlimit", "prlimit", "util-linux prlimit, which runs qemu-img under resource limits.")
 	c.puller.BindFlags(fs)
 	fs.TextVar(&level, "log-level", slog.LevelInfo, "Log level: debug, info, warn or error.")
+	return fs, func() (*config, error) {
+		if fs.NArg() > 0 {
+			return nil, fmt.Errorf("unexpected arguments: %q", fs.Args())
+		}
+		o.Log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+		if *capacity != "" {
+			q, err := resource.ParseQuantity(*capacity)
+			if err != nil || q.Value() <= 0 {
+				return nil, fmt.Errorf("--capacity %q is no size", *capacity)
+			}
+			o.Capacity = q.Value()
+		}
+		for _, tool := range []string{c.puller.Tools.QemuImg, c.puller.Tools.Prlimit} {
+			if _, err := exec.LookPath(tool); err != nil {
+				return nil, fmt.Errorf("--qemu-img and --prlimit: %w", err)
+			}
+		}
+		o.Puller = &c.puller
+		var err error
+		if o.DiskGID, err = gid(*group); err != nil {
+			return nil, fmt.Errorf("--disk-group: %w", err)
+		}
+		return c, nil
+	}
+}
+
+func parseFlags(args []string) (*config, error) {
+	fs, finish := newFlagSet()
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
-	if fs.NArg() > 0 {
-		return nil, fmt.Errorf("unexpected arguments: %q", fs.Args())
-	}
-	o.Log = slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
-	if *capacity != "" {
-		q, err := resource.ParseQuantity(*capacity)
-		if err != nil || q.Value() <= 0 {
-			return nil, fmt.Errorf("--capacity %q is no size", *capacity)
-		}
-		o.Capacity = q.Value()
-	}
-	for _, tool := range []string{c.puller.Tools.QemuImg, c.puller.Tools.Prlimit} {
-		if _, err := exec.LookPath(tool); err != nil {
-			return nil, fmt.Errorf("--qemu-img and --prlimit: %w", err)
-		}
-	}
-	o.Puller = &c.puller
-	var err error
-	if o.DiskGID, err = gid(*group); err != nil {
-		return nil, fmt.Errorf("--disk-group: %w", err)
-	}
-	return c, nil
+	return finish()
 }
 
 // gid is the id of a group given by name or id, and -1 for none.

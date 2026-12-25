@@ -1,0 +1,15 @@
+# Both halves in one cluster, as a test has them.
+image:
+  tag: e2e
+certManager:
+  enabled: true
+volumeprovider:
+  enabled: true
+  flags:
+    pool: local-ephemeral
+    capacity: 100Gi
+    plain-http-registry: [registry.e2e:5000]
+volumeplugin:
+  enabled: true
+  flags:
+    plain-http-registry: [registry.e2e:5000]

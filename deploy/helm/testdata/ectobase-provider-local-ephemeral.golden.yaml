@@ -1,0 +1,591 @@
+---
+# Source: ectobase-provider-local-ephemeral/templates/register.yaml
+# After each install and upgrade a Job registers the volumeprovider's ServiceAccount, by
+# name and UID, on its VolumePool. The VolumePool is not a resource of the release: its UID
+# is the installation, so it stays through upgrades and an uninstall. This identity writes
+# this VolumePool only, and deletes none.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ectobase-provider-local-ephemeral-register
+  namespace: ectobase-system
+  labels:
+    app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+    app.kubernetes.io/component: register
+    app.kubernetes.io/name: ectobase-provider-local-ephemeral
+    app.kubernetes.io/version: "e2e"
+    app.kubernetes.io/managed-by: Helm
+
+---
+# Source: ectobase-provider-local-ephemeral/templates/volumeprovider.yaml
+# The pool's provider identity: central admits the pool's facts only from the ServiceAccount
+# that its VolumePool registers (register.yaml), one of the namespace ectobase-providers.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ectobase-provider-local-ephemeral-volumeprovider
+  namespace: ectobase-providers
+  labels:
+    app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+    app.kubernetes.io/component: volumeprovider
+    app.kubernetes.io/name: ectobase-provider-local-ephemeral
+    app.kubernetes.io/version: "e2e"
+    app.kubernetes.io/managed-by: Helm
+
+---
+# Source: ectobase-provider-local-ephemeral/templates/volumeprovider.yaml
+# The cells that the volumeprovider knows.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ectobase-provider-local-ephemeral-known-cells
+  namespace: ectobase-providers
+  labels:
+    app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+    app.kubernetes.io/component: volumeprovider
+    app.kubernetes.io/name: ectobase-provider-local-ephemeral
+    app.kubernetes.io/version: "e2e"
+    app.kubernetes.io/managed-by: Helm
+
+---
+# Source: ectobase-provider-local-ephemeral/templates/register.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ectobase-provider-local-ephemeral-register
+  labels:
+    app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+    app.kubernetes.io/component: register
+    app.kubernetes.io/name: ectobase-provider-local-ephemeral
+    app.kubernetes.io/version: "e2e"
+    app.kubernetes.io/managed-by: Helm
+rules:
+  - apiGroups: ["storage.ectobase.dev"]
+    resources: ["volumepools"]
+    resourceNames: ["local-ephemeral"]
+    verbs: ["get", "update"]
+  - apiGroups: ["storage.ectobase.dev"]
+    resources: ["volumepools"]
+    verbs: ["create"]
+
+---
+# Source: ectobase-provider-local-ephemeral/templates/register.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ectobase-provider-local-ephemeral-register
+  labels:
+    app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+    app.kubernetes.io/component: register
+    app.kubernetes.io/name: ectobase-provider-local-ephemeral
+    app.kubernetes.io/version: "e2e"
+    app.kubernetes.io/managed-by: Helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ectobase-provider-local-ephemeral-register
+subjects:
+  - kind: ServiceAccount
+    name: ectobase-provider-local-ephemeral-register
+    namespace: ectobase-system
+
+---
+# Source: ectobase-provider-local-ephemeral/templates/volumeprovider.yaml
+# What a volumeprovider does in central: core's ClusterRole for them (its central chart's).
+# It may read no Secret: credentials for a registry are never used.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ectobase-provider-local-ephemeral-volumeprovider
+  labels:
+    app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+    app.kubernetes.io/component: volumeprovider
+    app.kubernetes.io/name: ectobase-provider-local-ephemeral
+    app.kubernetes.io/version: "e2e"
+    app.kubernetes.io/managed-by: Helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ectobase-volume-provider
+subjects:
+  - kind: ServiceAccount
+    name: ectobase-provider-local-ephemeral-volumeprovider
+    namespace: ectobase-providers
+
+---
+# Source: ectobase-provider-local-ephemeral/templates/register.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ectobase-provider-local-ephemeral-register
+  namespace: ectobase-providers
+  labels:
+    app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+    app.kubernetes.io/component: register
+    app.kubernetes.io/name: ectobase-provider-local-ephemeral
+    app.kubernetes.io/version: "e2e"
+    app.kubernetes.io/managed-by: Helm
+rules:
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    resourceNames: ["ectobase-provider-local-ephemeral-volumeprovider"]
+    verbs: ["get"]
+
+---
+# Source: ectobase-provider-local-ephemeral/templates/volumeprovider.yaml
+# The pool's provider-lease: RBAC cannot name what is created; core's admission policy lets a
+# provider create the provider Lease that it may update.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ectobase-provider-local-ephemeral-volumeprovider-provider-lease
+  namespace: ectobase-system
+  labels:
+    app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+    app.kubernetes.io/component: volumeprovider
+    app.kubernetes.io/name: ectobase-provider-local-ephemeral
+    app.kubernetes.io/version: "e2e"
+    app.kubernetes.io/managed-by: Helm
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["volume-pool.local-ephemeral"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+
+---
+# Source: ectobase-provider-local-ephemeral/templates/volumeprovider.yaml
+# The pool's leader-election: RBAC cannot name what is created; core's admission policy lets a
+# provider create the provider Lease that it may update.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ectobase-provider-local-ephemeral-volumeprovider-leader-election
+  namespace: ectobase-providers
+  labels:
+    app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+    app.kubernetes.io/component: volumeprovider
+    app.kubernetes.io/name: ectobase-provider-local-ephemeral
+    app.kubernetes.io/version: "e2e"
+    app.kubernetes.io/managed-by: Helm
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["volumeprovider-local-ephemeral.storage.ectobase.dev"]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+
+---
+# Source: ectobase-provider-local-ephemeral/templates/volumeprovider.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ectobase-provider-local-ephemeral-volumeprovider-records
+  namespace: ectobase-providers
+rules:
+  - apiGroups: ["local-ephemeral.ectobase.dev"]
+    resources: ["ephemeralvolumerecords"]
+    verbs: ["get", "list", "create", "update", "delete"]
+
+---
+# Source: ectobase-provider-local-ephemeral/templates/volumeprovider.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ectobase-provider-local-ephemeral-known-cells
+  namespace: ectobase-providers
+  labels:
+    app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+    app.kubernetes.io/component: volumeprovider
+    app.kubernetes.io/name: ectobase-provider-local-ephemeral
+    app.kubernetes.io/version: "e2e"
+    app.kubernetes.io/managed-by: Helm
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["ectobase-provider-local-ephemeral-known-cells"]
+    verbs: ["get", "update"]
+
+---
+# Source: ectobase-provider-local-ephemeral/templates/register.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ectobase-provider-local-ephemeral-register
+  namespace: ectobase-providers
+  labels:
+    app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+    app.kubernetes.io/component: register
+    app.kubernetes.io/name: ectobase-provider-local-ephemeral
+    app.kubernetes.io/version: "e2e"
+    app.kubernetes.io/managed-by: Helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ectobase-provider-local-ephemeral-register
+subjects:
+  - kind: ServiceAccount
+    name: ectobase-provider-local-ephemeral-register
+    namespace: ectobase-system
+
+---
+# Source: ectobase-provider-local-ephemeral/templates/volumeprovider.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ectobase-provider-local-ephemeral-volumeprovider-provider-lease
+  namespace: ectobase-system
+  labels:
+    app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+    app.kubernetes.io/component: volumeprovider
+    app.kubernetes.io/name: ectobase-provider-local-ephemeral
+    app.kubernetes.io/version: "e2e"
+    app.kubernetes.io/managed-by: Helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ectobase-provider-local-ephemeral-volumeprovider-provider-lease
+subjects:
+  - kind: ServiceAccount
+    name: ectobase-provider-local-ephemeral-volumeprovider
+    namespace: ectobase-providers
+
+---
+# Source: ectobase-provider-local-ephemeral/templates/volumeprovider.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ectobase-provider-local-ephemeral-volumeprovider-leader-election
+  namespace: ectobase-providers
+  labels:
+    app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+    app.kubernetes.io/component: volumeprovider
+    app.kubernetes.io/name: ectobase-provider-local-ephemeral
+    app.kubernetes.io/version: "e2e"
+    app.kubernetes.io/managed-by: Helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ectobase-provider-local-ephemeral-volumeprovider-leader-election
+subjects:
+  - kind: ServiceAccount
+    name: ectobase-provider-local-ephemeral-volumeprovider
+    namespace: ectobase-providers
+
+---
+# Source: ectobase-provider-local-ephemeral/templates/volumeprovider.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ectobase-provider-local-ephemeral-volumeprovider-records
+  namespace: ectobase-providers
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ectobase-provider-local-ephemeral-volumeprovider-records
+subjects:
+  - kind: ServiceAccount
+    name: ectobase-provider-local-ephemeral-volumeprovider
+    namespace: ectobase-providers
+
+---
+# Source: ectobase-provider-local-ephemeral/templates/volumeprovider.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ectobase-provider-local-ephemeral-known-cells
+  namespace: ectobase-providers
+  labels:
+    app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+    app.kubernetes.io/component: volumeprovider
+    app.kubernetes.io/name: ectobase-provider-local-ephemeral
+    app.kubernetes.io/version: "e2e"
+    app.kubernetes.io/managed-by: Helm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ectobase-provider-local-ephemeral-known-cells
+subjects:
+  - kind: ServiceAccount
+    name: ectobase-provider-local-ephemeral-volumeprovider
+    namespace: ectobase-providers
+
+---
+# Source: ectobase-provider-local-ephemeral/templates/volumeplugin.yaml
+# The VolumePlugin of each host. It needs no identity, neither in Kubernetes nor in ectobase.
+# While it restarts, the VMs on the host go on.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: ectobase-provider-local-ephemeral-volumeplugin
+  namespace: ectobase-system
+  labels:
+    app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+    app.kubernetes.io/component: volumeplugin
+    app.kubernetes.io/name: ectobase-provider-local-ephemeral
+    app.kubernetes.io/version: "e2e"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+      app.kubernetes.io/component: volumeplugin
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+        app.kubernetes.io/component: volumeplugin
+        app.kubernetes.io/name: ectobase-provider-local-ephemeral
+        app.kubernetes.io/version: "e2e"
+        app.kubernetes.io/managed-by: Helm
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: volumeplugin
+          image: ghcr.io/ectobase/ectobase-local-ephemeral-volumeplugin:e2e
+          imagePullPolicy: IfNotPresent
+          args:
+            - "--dir=/var/lib/ectobase/local-ephemeral"
+            - "--endpoint=unix:///run/ectobase/plugins/local-ephemeral-volume-plugin.sock"
+            - "--log-level=INFO"
+            - "--plain-http-registry=registry.e2e:5000"
+            - "--prlimit=prlimit"
+            - "--qemu-img=qemu-img"
+          # Readiness: whether the records of this boot are there. Liveness (--live): the
+          # process only, as a restart brings no records back.
+          readinessProbe:
+            exec:
+              command: [ectobase-local-ephemeral-volumeplugin, probe, "--endpoint=unix:///run/ectobase/plugins/local-ephemeral-volume-plugin.sock"]
+            periodSeconds: 10
+            timeoutSeconds: 10
+          livenessProbe:
+            exec:
+              command: [ectobase-local-ephemeral-volumeplugin, probe, --live, "--endpoint=unix:///run/ectobase/plugins/local-ephemeral-volume-plugin.sock"]
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 3
+          resources:
+            limits:
+              memory: 1Gi
+            requests:
+              cpu: 50m
+              memory: 64Mi
+          # Root, for the socket's directory and the disks. It mounts nothing and reaches no
+          # device; CHOWN gives the disks to --disk-group.
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [CHOWN]
+          volumeMounts:
+            - name: disks
+              mountPath: /var/lib/ectobase/local-ephemeral
+            - name: run
+              mountPath: /run/ectobase
+      volumes:
+        # At the same path as on the host: the hypervisor opens the disks there. It has to be
+        # there already, so that no disk ends on the host's root by mistake.
+        - name: disks
+          hostPath:
+            path: /var/lib/ectobase/local-ephemeral
+            type: Directory
+        # The socket, and the mark that the plugin began in this boot of the host.
+        - name: run
+          hostPath:
+            path: /run/ectobase
+            type: DirectoryOrCreate
+
+---
+# Source: ectobase-provider-local-ephemeral/templates/volumeprovider.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ectobase-provider-local-ephemeral-volumeprovider
+  namespace: ectobase-providers
+  labels:
+    app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+    app.kubernetes.io/component: volumeprovider
+    app.kubernetes.io/name: ectobase-provider-local-ephemeral
+    app.kubernetes.io/version: "e2e"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+      app.kubernetes.io/component: volumeprovider
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+        app.kubernetes.io/component: volumeprovider
+        app.kubernetes.io/name: ectobase-provider-local-ephemeral
+        app.kubernetes.io/version: "e2e"
+        app.kubernetes.io/managed-by: Helm
+    spec:
+      serviceAccountName: ectobase-provider-local-ephemeral-volumeprovider
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: volumeprovider
+          image: ghcr.io/ectobase/ectobase-local-ephemeral-volumeprovider:e2e
+          imagePullPolicy: IfNotPresent
+          args:
+            - "--call-timeout=30s"
+            - "--capacity=100Gi"
+            - "--cell-certificate-dir=/etc/ectobase/cell-certificate"
+            - "--known-cells=/etc/ectobase/known-cells"
+            - "--known-cells-configmap=ectobase-providers/ectobase-provider-local-ephemeral-known-cells"
+            - "--leader-elect=true"
+            - "--leader-election-namespace=ectobase-providers"
+            - "--metrics-bind-address=0"
+            - "--plain-http-registry=registry.e2e:5000"
+            - "--pool=local-ephemeral"
+            - "--provider-lease-namespace=ectobase-system"
+            - "--provisioner=local-ephemeral.ectobase.dev"
+            - "--resync-interval=10s"
+            - "--runtime-endpoint=unix:///run/ectobase-local-ephemeral/volume-runtime.sock"
+            - "--state-namespace=ectobase-providers"
+          # Readiness: whether the records can be read. Liveness (--live): the process only,
+          # so an API server that is away does not restart the pod.
+          readinessProbe:
+            exec:
+              command: [ectobase-local-ephemeral-volumeprovider, probe, "--endpoint=unix:///run/ectobase-local-ephemeral/volume-runtime.sock"]
+            periodSeconds: 10
+            timeoutSeconds: 10
+          livenessProbe:
+            exec:
+              command: [ectobase-local-ephemeral-volumeprovider, probe, --live, "--endpoint=unix:///run/ectobase-local-ephemeral/volume-runtime.sock"]
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 3
+          resources:
+            limits:
+              memory: 512Mi
+            requests:
+              cpu: 50m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            # The socket's directory is made in it, for this user only.
+            - name: run
+              mountPath: /run
+            - name: known-cells
+              mountPath: /etc/ectobase/known-cells
+              readOnly: true
+            - name: cell-certificate
+              mountPath: /etc/ectobase/cell-certificate
+              readOnly: true
+      volumes:
+        - name: run
+          emptyDir: {}
+        - name: known-cells
+          configMap:
+            name: ectobase-provider-local-ephemeral-known-cells
+        - name: cell-certificate
+          secret:
+            secretName: ectobase-provider-local-ephemeral-volumeprovider-cells
+            defaultMode: 0440
+            optional: true
+
+---
+# Source: ectobase-provider-local-ephemeral/templates/volumeprovider.yaml
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: ectobase-provider-local-ephemeral-volumeprovider-cells
+  namespace: ectobase-providers
+  labels:
+    app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+    app.kubernetes.io/component: volumeprovider
+    app.kubernetes.io/name: ectobase-provider-local-ephemeral
+    app.kubernetes.io/version: "e2e"
+    app.kubernetes.io/managed-by: Helm
+spec:
+  secretName: ectobase-provider-local-ephemeral-volumeprovider-cells
+  commonName: "system:provider:volumepool/local-ephemeral"
+  subject:
+    organizations: ["ectobase:cell-providers"]
+  duration: 2160h
+  usages: [digital signature, client auth]
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  revisionHistoryLimit: 2
+  issuerRef:
+    kind: Issuer
+    name: ectobase-provider-ca
+---
+# Source: ectobase-provider-local-ephemeral/templates/register.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ectobase-provider-local-ephemeral-register
+  namespace: ectobase-system
+  labels:
+    app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+    app.kubernetes.io/component: register
+    app.kubernetes.io/name: ectobase-provider-local-ephemeral
+    app.kubernetes.io/version: "e2e"
+    app.kubernetes.io/managed-by: Helm
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: ectobase-provider-local-ephemeral
+        app.kubernetes.io/component: register
+        app.kubernetes.io/name: ectobase-provider-local-ephemeral
+        app.kubernetes.io/version: "e2e"
+        app.kubernetes.io/managed-by: Helm
+    spec:
+      serviceAccountName: ectobase-provider-local-ephemeral-register
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: register
+          image: ghcr.io/ectobase/ectobase-local-ephemeral-volumeprovider:e2e
+          imagePullPolicy: IfNotPresent
+          args:
+            - register
+            - "--pool=local-ephemeral"
+            - "--service-account=ectobase-provider-local-ephemeral-volumeprovider"
+          resources:
+            limits:
+              memory: 512Mi
+            requests:
+              cpu: 50m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+

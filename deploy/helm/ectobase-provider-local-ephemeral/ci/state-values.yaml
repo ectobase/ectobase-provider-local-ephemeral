@@ -1,0 +1,9 @@
+# The records are in another API server than central's.
+volumeprovider:
+  enabled: true
+  state:
+    kubeconfigSecret: records
+  flags:
+    pool: local-ephemeral
+    capacity: 100Gi
+    allowed-registry: [registry.example.com, "cdn.example.com:443"]

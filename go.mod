@@ -19,7 +19,6 @@ require (
 	golang.org/x/sys v0.50.0
 	google.golang.org/grpc v1.85.0
 	k8s.io/api v0.37.3
-	k8s.io/apiextensions-apiserver v0.37.3
 	k8s.io/apimachinery v0.37.3
 	k8s.io/client-go v0.37.3
 	sigs.k8s.io/controller-runtime v0.25.3
@@ -126,6 +125,7 @@ require (
 	gopkg.in/evanphx/json-patch.v4 v4.13.0 // indirect
 	gopkg.in/inf.v0 v0.9.1 // indirect
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect
+	k8s.io/apiextensions-apiserver v0.37.3 // indirect
 	k8s.io/apiserver v0.37.3 // indirect
 	k8s.io/code-generator v0.37.3 // indirect
 	k8s.io/component-base v0.37.3 // indirect

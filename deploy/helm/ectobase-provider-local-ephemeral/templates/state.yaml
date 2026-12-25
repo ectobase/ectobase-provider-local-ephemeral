@@ -1,0 +1,28 @@
+{{- if and .Values.volumeprovider.enabled .Values.volumeprovider.state.kubeconfigSecret }}
+{{- $ns := index .Values.volumeprovider.flags "state-namespace" }}
+# What the API server with the records needs (volumeprovider.state): the operator applies it
+# there. The kubeconfig in the Secret authenticates as the ServiceAccount below, or as an
+# identity that the operator binds to the same Role.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-state
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ectobase.labels" (list . "volumeprovider") | nindent 4 }}
+data:
+  state.yaml: |
+    apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: {{ $ns }}
+    {{- .Files.Get "crds/local-ephemeral.ectobase.dev_ephemeralvolumerecords.yaml" | required "the chart has no CRD of the records" | trim | nindent 4 }}
+    ---
+    apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: {{ .Release.Name }}-volumeprovider
+      namespace: {{ $ns }}
+    ---
+    {{- include "local-ephemeral.stateRole" (list . $ns) | nindent 4 }}
+{{- end }}

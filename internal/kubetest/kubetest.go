@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -23,7 +24,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 
 	v1alpha1 "github.com/ectobase/ectobase-provider-local-ephemeral/api/v1alpha1"
-	"github.com/ectobase/ectobase-provider-local-ephemeral/config/crd"
+	"github.com/ectobase/ectobase-provider-local-ephemeral/internal/charttest"
 )
 
 // Scheme has the client-go and local-ephemeral.ectobase.dev types.
@@ -62,12 +63,7 @@ func Start(t testing.TB) (client.Client, *rest.Config) {
 		t.Fatal("KUBEBUILDER_ASSETS is not set: run the tests with make test")
 	}
 	shared.once.Do(func() {
-		crds, err := crd.CRDs()
-		if err != nil {
-			shared.err = err
-			return
-		}
-		shared.env = &envtest.Environment{CRDs: crds}
+		shared.env = &envtest.Environment{CRDDirectoryPaths: []string{filepath.Join(charttest.Chart, "crds")}, ErrorIfCRDPathMissing: true}
 		if shared.cfg, shared.err = shared.env.Start(); shared.err != nil {
 			return
 		}

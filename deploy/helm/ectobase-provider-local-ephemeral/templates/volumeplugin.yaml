@@ -1,0 +1,85 @@
+{{- if .Values.volumeplugin.enabled }}
+{{- $v := .Values.volumeplugin }}
+{{- $dir := required "volumeplugin.flags.dir is required" $v.flags.dir }}
+{{- $endpoint := printf "--endpoint=%s" $v.flags.endpoint | quote }}
+# The VolumePlugin of each host. It needs no identity, neither in Kubernetes nor in ectobase.
+# While it restarts, the VMs on the host go on.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ .Release.Name }}-volumeplugin
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "ectobase.labels" (list . "volumeplugin") | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "ectobase.selectorLabels" (list . "volumeplugin") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ectobase.labels" (list . "volumeplugin") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with $v.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $v.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: volumeplugin
+          image: {{ include "ectobase.image" (list . $v.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            {{- include "ectobase.flags" $v.flags | trim | nindent 12 }}
+            {{- with $v.extraArgs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          # Readiness: whether the records of this boot are there. Liveness (--live): the
+          # process only, as a restart brings no records back.
+          readinessProbe:
+            exec:
+              command: [ectobase-local-ephemeral-volumeplugin, probe, {{ $endpoint }}]
+            periodSeconds: 10
+            timeoutSeconds: 10
+          livenessProbe:
+            exec:
+              command: [ectobase-local-ephemeral-volumeplugin, probe, --live, {{ $endpoint }}]
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 3
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+          # Root, for the socket's directory and the disks. It mounts nothing and reaches no
+          # device; CHOWN gives the disks to --disk-group.
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+              add: [CHOWN]
+          volumeMounts:
+            - name: disks
+              mountPath: {{ $dir }}
+            - name: run
+              mountPath: /run/ectobase
+      volumes:
+        # At the same path as on the host: the hypervisor opens the disks there. It has to be
+        # there already, so that no disk ends on the host's root by mistake.
+        - name: disks
+          hostPath:
+            path: {{ $dir }}
+            type: Directory
+        # The socket, and the mark that the plugin began in this boot of the host.
+        - name: run
+          hostPath:
+            path: /run/ectobase
+            type: DirectoryOrCreate
+{{- end }}

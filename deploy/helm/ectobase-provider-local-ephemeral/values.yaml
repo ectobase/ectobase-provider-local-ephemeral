@@ -1,0 +1,81 @@
+# The disks of this provider are NOT PERSISTENT: a VM gets a new one with every new run.
+
+# Images: <registry>/<component image>:<tag>; tag defaults to the chart's appVersion.
+image:
+  registry: ghcr.io/ectobase
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# In central: the volumeprovider of one VolumePool, in the namespace ectobase-providers
+# (which must exist), whatever the release's. Install the release in another namespace:
+# central lets no identity of that one register a provider. A Job after every install and
+# upgrade registers the volumeprovider on its VolumePool, which it creates if there is none
+# and never deletes. The provider exits until then, so do not install with helm's --wait,
+# which holds the Job back.
+volumeprovider:
+  enabled: false
+  image: ectobase-local-ephemeral-volumeprovider
+  # The API server with the EphemeralVolumeRecords. Empty: the kube-apiserver of central's
+  # cluster, and while that is away no VM with a local ephemeral disk starts, in any cell.
+  # Else a Secret of ectobase-providers with the key "kubeconfig" and the files it names,
+  # relative to it. What that API server needs is in the ConfigMap <release>-state of the
+  # release's namespace, to be applied there. Never change it while there are volumes.
+  state:
+    kubeconfigSecret: ""
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 512Mi}
+  # The flags of ectobase-local-ephemeral-volumeprovider, by name, with its defaults. pool
+  # and capacity are required.
+  flags:
+    allowed-registry: []
+    call-timeout: 30s
+    capacity: ""
+    kubeconfig: ""
+    leader-elect: true
+    leader-election-namespace: ectobase-providers
+    metrics-bind-address: "0"
+    plain-http-registry: []
+    pool: ""
+    pool-labels: ""
+    # Core's controller manager's flag of the same name.
+    provider-lease-namespace: ectobase-system
+    provisioner: local-ephemeral.ectobase.dev
+    reachable-from: ""
+    resync-interval: 10s
+    runtime-endpoint: unix:///run/ectobase-local-ephemeral/volume-runtime.sock
+    state-namespace: ectobase-providers
+  extraArgs: []
+
+# true: cert-manager issues the volumeprovider's certificate for the cells, with the Issuer
+# ectobase-provider-ca that core's central chart makes. A pool's name then has at most 37
+# characters. false: another PKI fills the Secret <release>-volumeprovider-cells of
+# ectobase-providers, tls.crt and tls.key, with the name system:provider:volumepool/<pool>
+# and the group ectobase:cell-providers. A renewed one needs no restart.
+certManager:
+  enabled: false
+
+# In a cell: the VolumePlugin on its hosts, next to core's computelets.
+volumeplugin:
+  enabled: false
+  image: ectobase-local-ephemeral-volumeplugin
+  # The nodes that are hosts and have flags.dir on XFS or btrfs. Empty: every node.
+  nodeSelector: {}
+  tolerations: []
+  # qemu-img runs in the container, to convert qcow2 images.
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 1Gi}
+  # The flags of ectobase-local-ephemeral-volumeplugin, by name, with its defaults.
+  flags:
+    allowed-registry: []
+    capacity: ""
+    # A directory of the host, which has to be there. Give it a file system of its own.
+    dir: /var/lib/ectobase/local-ephemeral
+    disk-group: ""
+    endpoint: unix:///run/ectobase/plugins/local-ephemeral-volume-plugin.sock
+    log-level: INFO
+    plain-http-registry: []
+    prlimit: prlimit
+    qemu-img: qemu-img
+  extraArgs: []

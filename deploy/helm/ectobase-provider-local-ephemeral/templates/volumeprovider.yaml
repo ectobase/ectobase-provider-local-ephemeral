@@ -1,0 +1,163 @@
+{{- if .Values.volumeprovider.enabled }}
+{{- $v := .Values.volumeprovider }}
+{{- $name := printf "%s-volumeprovider" .Release.Name }}
+{{- $flags := deepCopy $v.flags }}
+{{- $pool := required "volumeprovider.flags.pool is required" $flags.pool }}
+{{- $_ := required "volumeprovider.flags.capacity is required" $flags.capacity }}
+{{- $certificate := printf "%s-cells" $name }}
+{{- include "ectobase.cellFlags" (list . $flags $certificate) }}
+{{- $state := $v.state.kubeconfigSecret }}
+{{- if $state }}
+{{- $_ := set $flags "state-kubeconfig" "/etc/ectobase/state/kubeconfig" }}
+{{- end }}
+# The pool's provider identity: central admits the pool's facts only from the ServiceAccount
+# that its VolumePool registers (register.yaml), one of the namespace ectobase-providers.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: ectobase-providers
+  labels:
+    {{- include "ectobase.labels" (list . "volumeprovider") | nindent 4 }}
+---
+# What a volumeprovider does in central: core's ClusterRole for them (its central chart's).
+# It may read no Secret: credentials for a registry are never used.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "ectobase.labels" (list . "volumeprovider") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: ectobase-volume-provider
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: ectobase-providers
+{{- range list
+  (dict "suffix" "provider-lease" "namespace" (get $flags "provider-lease-namespace") "lease" (printf "volume-pool.%s" $pool))
+  (dict "suffix" "leader-election" "namespace" (get $flags "leader-election-namespace") "lease" (printf "volumeprovider-%s.storage.ectobase.dev" $pool)) }}
+---
+# The pool's {{ .suffix }}: RBAC cannot name what is created; core's admission policy lets a
+# provider create the provider Lease that it may update.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-{{ .suffix }}
+  namespace: {{ .namespace }}
+  labels:
+    {{- include "ectobase.labels" (list $ "volumeprovider") | nindent 4 }}
+rules:
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: [{{ .lease | quote }}]
+    verbs: ["get", "update", "patch"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-{{ .suffix }}
+  namespace: {{ .namespace }}
+  labels:
+    {{- include "ectobase.labels" (list $ "volumeprovider") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-{{ .suffix }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: ectobase-providers
+{{- end }}
+{{- if not $state }}
+---
+{{ include "local-ephemeral.stateRole" (list . "ectobase-providers") }}
+{{- end }}
+---
+# The cells that the volumeprovider knows.
+{{ include "ectobase.knownCells" (list . "volumeprovider" (list $name)) }}
+{{- if .Values.certManager.enabled }}
+---
+{{ include "ectobase.cellCertificate" (list . "volumeprovider" $certificate (printf "volumepool/%s" $pool)) }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: ectobase-providers
+  labels:
+    {{- include "ectobase.labels" (list . "volumeprovider") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "ectobase.selectorLabels" (list . "volumeprovider") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ectobase.labels" (list . "volumeprovider") | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: volumeprovider
+          image: {{ include "ectobase.image" (list . $v.image) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            {{- include "ectobase.flags" $flags | trim | nindent 12 }}
+            {{- with $v.extraArgs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          # Readiness: whether the records can be read. Liveness (--live): the process only,
+          # so an API server that is away does not restart the pod.
+          readinessProbe:
+            exec:
+              command: [ectobase-local-ephemeral-volumeprovider, probe, {{ printf "--endpoint=%s" (get $flags "runtime-endpoint") | quote }}]
+            periodSeconds: 10
+            timeoutSeconds: 10
+          livenessProbe:
+            exec:
+              command: [ectobase-local-ephemeral-volumeprovider, probe, --live, {{ printf "--endpoint=%s" (get $flags "runtime-endpoint") | quote }}]
+            periodSeconds: 20
+            timeoutSeconds: 10
+            failureThreshold: 3
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            # The socket's directory is made in it, for this user only.
+            - name: run
+              mountPath: /run
+            {{- if $state }}
+            - name: state
+              mountPath: /etc/ectobase/state
+              readOnly: true
+            {{- end }}
+            {{- include "ectobase.cellMounts" $certificate | nindent 12 }}
+      volumes:
+        - name: run
+          emptyDir: {}
+        {{- if $state }}
+        - name: state
+          secret:
+            secretName: {{ $state }}
+            defaultMode: 0440
+        {{- end }}
+        {{- include "ectobase.cellVolumes" (list . $certificate) | nindent 8 }}
+{{- end }}

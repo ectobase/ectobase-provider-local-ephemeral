@@ -1,0 +1,25 @@
+The disks of this provider are NOT PERSISTENT: a VM gets a new one with every new run.
+{{- if .Values.volumeprovider.enabled }}
+{{- with .Values.volumeprovider.state.kubeconfigSecret }}
+
+The volumeprovider keeps its records in the API server of the Secret {{ . }}
+(ectobase-providers), and runs once that has this:
+
+  kubectl -n {{ $.Release.Namespace }} get configmap {{ $.Release.Name }}-state \
+    -o jsonpath='{.data.state\.yaml}' | kubectl --kubeconfig <that API server> apply -f -
+{{- else }}
+
+WARNING: the volumeprovider keeps its records in the kube-apiserver of central's cluster
+(volumeprovider.state is empty): while that is away, no VM with a local ephemeral disk
+starts, in any cell.
+{{- end }}
+{{- if not .Values.certManager.enabled }}
+
+The volumeprovider reaches the cells with the certificate (tls.crt, tls.key) in the Secret
+{{ .Release.Name }}-volumeprovider-cells of ectobase-providers. Without it, it serves no cell.
+{{- end }}
+{{- end }}
+{{- if .Values.volumeplugin.enabled }}
+
+The hypervisor of each host has to be allowed to write {{ .Values.volumeplugin.flags.dir }}/disks.
+{{- end }}
