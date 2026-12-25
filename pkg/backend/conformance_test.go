@@ -5,6 +5,7 @@ package backend_test
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"strings"
@@ -20,8 +21,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/ectobase/ectobase/eri/conformance"
-	"github.com/ectobase/ectobase/eri/eristatus"
 	volumeruntimev1alpha1 "github.com/ectobase/ectobase/eri/gen/ectobase/eri/volumeruntime/v1alpha1"
+	"github.com/ectobase/ectobase/pkg/ocidisk"
 
 	"github.com/ectobase/ectobase-provider-local-ephemeral/api/v1alpha1"
 	"github.com/ectobase/ectobase-provider-local-ephemeral/internal/kubetest"
@@ -39,15 +40,15 @@ type registry struct{}
 func (registry) Resolve(_ context.Context, reference, digest string) (v1alpha1.Image, error) {
 	switch name := reference[strings.LastIndexByte(reference, '/')+1:]; {
 	case strings.HasPrefix(name, "missing"):
-		return v1alpha1.Image{}, &backend.SourceError{Message: "the registry has no such artifact"}
+		return v1alpha1.Image{}, ocidisk.SourceFailure(errors.New("404 from 10.0.0.7"))
 	case strings.HasPrefix(name, "invalid"):
-		return v1alpha1.Image{}, &backend.SourceError{Reason: eristatus.ReasonSourceInvalid, Message: "the artifact has two layers"}
+		return v1alpha1.Image{}, ocidisk.Invalid("the artifact has two layers")
 	case strings.HasPrefix(name, "large"):
-		return v1alpha1.Image{Digest: "sha256:1a", VirtualSizeBytes: 1 << 40}, nil
+		return v1alpha1.Image{Digest: "sha256:1a", VirtualSizeBytes: 1 << 40, PullBytes: 1 << 40}, nil
 	case digest == "":
 		digest = "sha256:0d"
 	}
-	return v1alpha1.Image{Digest: digest, VirtualSizeBytes: imageSize}, nil
+	return v1alpha1.Image{Digest: digest, VirtualSizeBytes: imageSize, PullBytes: 2 * imageSize}, nil
 }
 
 func source(name string) *volumeruntimev1alpha1.VolumeSource {

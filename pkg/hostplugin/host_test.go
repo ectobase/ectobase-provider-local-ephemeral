@@ -45,7 +45,7 @@ type puller struct {
 	pulls int
 }
 
-func (p *puller) Pull(ctx context.Context, _, _ string, to *os.File) error {
+func (p *puller) Pull(ctx context.Context, _, _ string, _ int64, to *os.File, _ string) error {
 	p.pulls++
 	if p.hold != nil {
 		select {
@@ -103,7 +103,7 @@ func (h *host) reboot() {
 func (h *host) request(volume, att string, epoch int64, digest string) *volumepluginv1alpha1.StageRequest {
 	a := connection.Attributes{SizeBytes: diskBytes}
 	if digest != "" {
-		a.Reference, a.Digest, a.ImageBytes = "registry.example/disk", digest, mib
+		a.Reference, a.Digest, a.ImageBytes, a.PullBytes = "registry.example/disk", digest, mib, mib
 	}
 	return &volumepluginv1alpha1.StageRequest{VolumeId: volume, AttachmentId: att, Epoch: epoch, Mode: corev1alpha1.GrantMode_GRANT_MODE_ACTIVE,
 		Connection: &corev1alpha1.VolumeConnection{Driver: version.Driver, Handle: volume, Attributes: a.Map()},

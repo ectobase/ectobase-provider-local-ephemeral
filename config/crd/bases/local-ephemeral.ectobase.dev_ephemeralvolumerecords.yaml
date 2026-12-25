@@ -116,12 +116,18 @@ spec:
                   digest:
                     description: Digest of the manifest or index.
                     type: string
+                  pullBytes:
+                    description: PullBytes is the room that a host needs while it
+                      pulls it.
+                    format: int64
+                    type: integer
                   virtualSizeBytes:
                     description: VirtualSizeBytes is the size of the disk in it.
                     format: int64
                     type: integer
                 required:
                 - digest
+                - pullBytes
                 - virtualSizeBytes
                 type: object
               message:

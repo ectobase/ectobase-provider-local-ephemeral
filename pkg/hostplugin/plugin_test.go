@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/ectobase/ectobase/eri/eristatus"
+	"github.com/ectobase/ectobase/pkg/ocidisk"
 
 	"github.com/ectobase/ectobase-provider-local-ephemeral/internal/connection"
 )
@@ -210,6 +211,23 @@ func TestPull(t *testing.T) {
 	close(p.hold)
 	for !strings.Contains(pulling(), "the registry is away") {
 		time.Sleep(time.Millisecond)
+	}
+	// What the other end answered is for the log only.
+	h.opts.Puller = &puller{err: ocidisk.SourceFailure(errors.New("10.0.0.7 says no"))}
+	h.start()
+	for pulling(); ; time.Sleep(time.Millisecond) {
+		if msg := pulling(); strings.Contains(msg, "failed") {
+			if !strings.HasSuffix(msg, ": it could not be pulled") {
+				t.Fatalf("the message is %q", msg)
+			}
+			break
+		}
+	}
+	// A crash leaves a part of an image, and a scratch directory with a qcow2.
+	h.p.Close()
+	part := h.p.images.path("sha256:0a")
+	if err := errors.Join(os.MkdirAll(part+".scratch"+partial, 0o700), os.WriteFile(part+".scratch"+partial+"/disk.qcow2", nil, 0o600), os.WriteFile(part+partial, nil, 0o600)); err != nil {
+		t.Fatal(err)
 	}
 	h.opts.Puller = &puller{}
 	h.start()

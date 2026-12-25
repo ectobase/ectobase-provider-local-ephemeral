@@ -280,7 +280,7 @@ func (p *Plugin) prepare(id string, a connection.Attributes) (image string, err 
 		return "", eristatus.Unsupported("this host pulls no images")
 	}
 	if !p.images.pulling(a.Digest) {
-		if err := p.fit(id, a.SizeBytes+a.ImageBytes, a.Digest); err != nil {
+		if err := p.fit(id, a.SizeBytes+a.PullBytes, a.Digest); err != nil {
 			return "", err
 		}
 	}

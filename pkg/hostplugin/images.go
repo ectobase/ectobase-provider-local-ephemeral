@@ -17,17 +17,21 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/ectobase/ectobase/pkg/ocidisk"
+
 	"github.com/ectobase/ectobase-provider-local-ephemeral/internal/connection"
 )
 
 // Puller fetches images.
 type Puller interface {
-	// Pull writes the raw disk in the artifact that reference and digest name to the empty
-	// file to.
-	Pull(ctx context.Context, reference, digest string, to *os.File) error
+	// Pull writes the raw disk of bytes bytes in the artifact that reference and digest
+	// name to the empty file to, and never more. scratch is an empty directory for what it
+	// needs meanwhile. A pull that makes no progress has to end. The user gets the text of
+	// ocidisk.PublicError, the log the error.
+	Pull(ctx context.Context, reference, digest string, bytes int64, to *os.File, scratch string) error
 }
 
-// partial ends the name of an image that is not complete.
+// partial ends the name of an image that is not complete, and of its scratch directory.
 const partial = ".part"
 
 // cache are the images in imagesDir, each a raw file named by its digest. A disk is a
@@ -55,7 +59,7 @@ func (c *cache) init(p *Plugin) {
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	left, _ := filepath.Glob(filepath.Join(p.imagesDir(), "*"+partial))
 	for _, f := range left {
-		_ = os.Remove(f)
+		_ = os.RemoveAll(f)
 	}
 }
 
@@ -79,7 +83,7 @@ func (c *cache) pull(a connection.Attributes) error {
 	if last != nil && !last.done {
 		return status.Errorf(codes.Unavailable, "the host is pulling the image %s", a.Reference)
 	}
-	now := &pull{bytes: a.ImageBytes}
+	now := &pull{bytes: a.PullBytes}
 	c.pulls[a.Digest] = now
 	c.wg.Go(func() {
 		start := time.Now()
@@ -94,7 +98,7 @@ func (c *cache) pull(a connection.Attributes) error {
 		c.p.opts.Log.Warn("pulling an image failed", "image", a.Reference, "digest", a.Digest, "error", err)
 	})
 	if last != nil {
-		return status.Errorf(codes.Unavailable, "pulling the image %s failed, and is tried again: %v", a.Reference, last.err)
+		return status.Errorf(codes.Unavailable, "pulling the image %s failed, and is tried again: %s", a.Reference, ocidisk.PublicError(last.err))
 	}
 	return status.Errorf(codes.Unavailable, "the host is pulling the image %s", a.Reference)
 }
@@ -103,6 +107,11 @@ func (c *cache) pull(a connection.Attributes) error {
 // the disks it is used after a loss of power.
 func (c *cache) fetch(a connection.Attributes) (err error) {
 	path := c.path(a.Digest)
+	scratch := path + ".scratch" + partial
+	if err := os.Mkdir(scratch, 0o700); err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(scratch) }()
 	f, err := os.OpenFile(path+partial, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
@@ -112,7 +121,7 @@ func (c *cache) fetch(a connection.Attributes) (err error) {
 			_ = os.Remove(path + partial)
 		}
 	}()
-	if err := c.p.opts.Puller.Pull(c.ctx, a.Reference, a.Digest, f); err != nil {
+	if err := c.p.opts.Puller.Pull(c.ctx, a.Reference, a.Digest, a.ImageBytes, f, scratch); err != nil {
 		return err
 	}
 	if fi, err := f.Stat(); err != nil {

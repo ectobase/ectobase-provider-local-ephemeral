@@ -79,7 +79,7 @@ func start(ctx context.Context, c *config) error {
 	if err != nil {
 		return fmt.Errorf("reaching the API server with the records: %w", err)
 	}
-	conn, stop, err := serve(backend.New(backend.Options{Client: records, Namespace: c.stateNamespace}), c.runtimeEndpoint)
+	conn, stop, err := serve(backend.New(backend.Options{Client: records, Namespace: c.stateNamespace, Images: &c.registries}), c.runtimeEndpoint)
 	if err != nil {
 		return fmt.Errorf("serving the VolumeRuntime: %w", err)
 	}

@@ -12,9 +12,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"k8s.io/apimachinery/pkg/api/equality"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/ectobase/ectobase/eri/eristatus"
 	volumeruntimev1alpha1 "github.com/ectobase/ectobase/eri/gen/ectobase/eri/volumeruntime/v1alpha1"
+	"github.com/ectobase/ectobase/pkg/ocidisk"
 
 	"github.com/ectobase/ectobase-provider-local-ephemeral/api/v1alpha1"
 )
@@ -22,19 +24,10 @@ import (
 // Images finds what a source names.
 type Images interface {
 	// Resolve reads the manifest that reference names, or digest if there is one. A
-	// *SourceError is final. After any other error it is asked again.
+	// *ocidisk.SourceError is final. After any other error it is asked again. The user
+	// gets the text of ocidisk.PublicError, the log the error.
 	Resolve(ctx context.Context, reference, digest string) (v1alpha1.Image, error)
 }
-
-// SourceError says that a source can never become a disk.
-type SourceError struct {
-	// Reason is SOURCE_INVALID for what is no acceptable disk, and empty for what cannot
-	// be pulled.
-	Reason  string
-	Message string
-}
-
-func (e *SourceError) Error() string { return e.Message }
 
 const (
 	// resolveTimeout is how long one look for an image may take. It is below core's
@@ -95,19 +88,22 @@ func (b *Backend) CreateVolume(ctx context.Context, req *volumeruntimev1alpha1.C
 	if ctx.Err() != nil {
 		return nil, status.FromContextError(ctx.Err()).Err()
 	}
+	if rerr != nil {
+		log.FromContext(ctx).Info("the image of a volume was not found", "volume", id, "image", src.Reference, "error", rerr.Error())
+	}
 	err = b.change(ctx, id, func(v *volume) error {
 		spec := &v.obj.Spec
 		if !v.exists() || spec.State != v1alpha1.VolumeProvisioning || spec.RequestedBytes != size || !equality.Semantic.DeepEqual(spec.Source, src) {
 			return status.Errorf(codes.Unavailable, "volume %s changed while its image was looked for", id)
 		}
-		var final *SourceError
+		var final *ocidisk.SourceError
 		switch {
 		case errors.As(rerr, &final):
-			spec.State, spec.Reason, spec.Message = v1alpha1.VolumeFailed, final.Reason, final.Message+unused
+			spec.State, spec.Reason, spec.Message = v1alpha1.VolumeFailed, final.Reason, ocidisk.PublicError(rerr)+unused
 		case rerr != nil && time.Since(created) > resolveFor:
-			spec.State, spec.Message = v1alpha1.VolumeFailed, "gave up after "+resolveFor.String()+": "+rerr.Error()+unused
+			spec.State, spec.Message = v1alpha1.VolumeFailed, "gave up after "+resolveFor.String()+": "+ocidisk.PublicError(rerr)+unused
 		case rerr != nil:
-			spec.Message = rerr.Error() + unused
+			spec.Message = ocidisk.PublicError(rerr) + unused
 		case image.VirtualSizeBytes > size:
 			spec.State, spec.Reason = v1alpha1.VolumeFailed, eristatus.ReasonSourceTooLarge
 			spec.Message = fmt.Sprintf("the disk in the image has %d bytes, more than the %d of the volume", image.VirtualSizeBytes, size)

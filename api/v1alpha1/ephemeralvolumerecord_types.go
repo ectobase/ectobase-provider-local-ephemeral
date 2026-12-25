@@ -37,6 +37,8 @@ type Image struct {
 	Digest string `json:"digest"`
 	// VirtualSizeBytes is the size of the disk in it.
 	VirtualSizeBytes int64 `json:"virtualSizeBytes"`
+	// PullBytes is the room that a host needs while it pulls it.
+	PullBytes int64 `json:"pullBytes"`
 }
 
 // Binding is the host that an attachment is authorized on.

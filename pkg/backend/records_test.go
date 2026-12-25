@@ -166,7 +166,7 @@ func TestCredentialsAreNotUsed(t *testing.T) {
 			}
 			info = resp.GetVolume()
 		}
-		if info.GetState() != volumeruntimev1alpha1.VolumeState_VOLUME_STATE_FAILED || strings.Contains(info.GetMessage(), "credentials") != given || strings.Contains(info.GetMessage(), "hunter2") {
+		if info.GetState() != volumeruntimev1alpha1.VolumeState_VOLUME_STATE_FAILED || strings.Contains(info.GetMessage(), "credentials") != given || strings.Contains(info.GetMessage(), "hunter2") || strings.Contains(info.GetMessage(), "10.0.0.7") {
 			t.Errorf("credentials given: %v; got %v", given, info)
 		}
 	}

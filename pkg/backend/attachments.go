@@ -65,7 +65,7 @@ func (b *Backend) Publish(ctx context.Context, req *volumeruntimev1alpha1.Publis
 		}
 		disk := connection.Attributes{SizeBytes: a.SizeBytes}
 		if i := v.obj.Spec.Image; i != nil {
-			disk.Reference, disk.Digest, disk.ImageBytes = v.obj.Spec.Source.Reference, i.Digest, i.VirtualSizeBytes
+			disk.Reference, disk.Digest, disk.ImageBytes, disk.PullBytes = v.obj.Spec.Source.Reference, i.Digest, i.VirtualSizeBytes, i.PullBytes
 		}
 		resp.Connection = &corev1alpha1.VolumeConnection{Driver: version.Driver, Handle: v.id, Attributes: disk.Map()}
 		return nil

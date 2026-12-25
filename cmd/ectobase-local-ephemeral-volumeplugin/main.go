@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"os/signal"
 	"os/user"
 	"path/filepath"
@@ -27,6 +28,7 @@ import (
 
 	"github.com/ectobase/ectobase-provider-local-ephemeral/internal/probe"
 	"github.com/ectobase/ectobase-provider-local-ephemeral/pkg/hostplugin"
+	"github.com/ectobase/ectobase-provider-local-ephemeral/pkg/images"
 )
 
 const defaultEndpoint = "unix:///run/ectobase/plugins/local-ephemeral-volume-plugin.sock"
@@ -56,6 +58,7 @@ func run(args []string) int {
 
 type config struct {
 	endpoint string
+	puller   images.Puller
 	options  hostplugin.Options
 }
 
@@ -69,6 +72,9 @@ func parseFlags(args []string) (*config, error) {
 	fs.StringVar(&o.RunDir, "run-dir", "/run/ectobase", "Directory that is empty after a restart of the host, for the mark that the plugin began.")
 	capacity := fs.String("capacity", "", "How much the disks and the cached images may take together, each with its full size, e.g. 800Gi. Empty: 95% of the file system.")
 	group := fs.String("disk-group", "", "Group (name or id) that may open the disks, for a hypervisor that does not run as root. Empty: root only.")
+	fs.StringVar(&c.puller.Tools.QemuImg, "qemu-img", "qemu-img", "qemu-img binary, for images that are qcow2.")
+	fs.StringVar(&c.puller.Tools.Prlimit, "prlimit", "prlimit", "util-linux prlimit, which runs qemu-img under resource limits.")
+	c.puller.BindFlags(fs)
 	fs.TextVar(&level, "log-level", slog.LevelInfo, "Log level: debug, info, warn or error.")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
@@ -84,6 +90,12 @@ func parseFlags(args []string) (*config, error) {
 		}
 		o.Capacity = q.Value()
 	}
+	for _, tool := range []string{c.puller.Tools.QemuImg, c.puller.Tools.Prlimit} {
+		if _, err := exec.LookPath(tool); err != nil {
+			return nil, fmt.Errorf("--qemu-img and --prlimit: %w", err)
+		}
+	}
+	o.Puller = &c.puller
 	var err error
 	if o.DiskGID, err = gid(*group); err != nil {
 		return nil, fmt.Errorf("--disk-group: %w", err)

@@ -19,6 +19,9 @@
             golangci-lint
             gnumake
             git
+            qemu-utils # qemu-img, for images that are qcow2
+            util-linux # prlimit, which limits it
+            distribution # the registry of the tests
           ];
         };
       });

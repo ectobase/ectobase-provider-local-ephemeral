@@ -19,6 +19,7 @@ import (
 	"github.com/ectobase/ectobase/pkg/volumeprovider"
 
 	"github.com/ectobase/ectobase-provider-local-ephemeral/internal/version"
+	"github.com/ectobase/ectobase-provider-local-ephemeral/pkg/images"
 )
 
 const defaultRuntimeEndpoint = "unix:///run/ectobase-local-ephemeral/volume-runtime.sock"
@@ -32,6 +33,7 @@ type config struct {
 	runtimeEndpoint string
 	options         volumeprovider.Options
 	cells           providercell.Config
+	registries      images.Registries
 	zap             zap.Options
 }
 
@@ -62,6 +64,7 @@ func newFlagSet() (*flag.FlagSet, func() (*config, error)) {
 	fs.StringVar(&c.stateKubeconfig, "state-kubeconfig", "", "Kubeconfig of the API server that holds the EphemeralVolumeRecords; empty: the one of --kubeconfig. While it is away, running VMs go on, but no VM with a local ephemeral disk starts, in any cell. Never change it while there are volumes: the records are not moved.")
 	fs.StringVar(&c.stateNamespace, "state-namespace", runtimev1alpha1.ProviderNamespace, "Namespace of the EphemeralVolumeRecords in that API server.")
 	fs.StringVar(&c.runtimeEndpoint, "runtime-endpoint", defaultRuntimeEndpoint, "Unix socket of the VolumeRuntime in this process.")
+	c.registries.BindFlags(fs)
 	c.zap.BindFlags(fs)
 	return fs, func() (*config, error) {
 		if o.Pool == "" || capacity == "" || c.cells.CertificateDir == "" {
