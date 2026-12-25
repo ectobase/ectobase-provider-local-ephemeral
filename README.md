@@ -15,7 +15,7 @@ anything else use a persistent volume, for example of
 - **Growing a volume** changes the size of the disks that are made from then on. A disk that is there keeps
   its size, so the VM sees the new one with its next run.
 - **Only public images.** The hosts pull the images without credentials. A volume that names a pull Secret does
-  not become ready.
+  not become ready: it shows `SourcePullFailed`, and that the provider may not read the Secret.
 - **A host without room** for the whole disk refuses it, and the VM goes to another host.
 - **The first VM of an image waits on each host** until the host has pulled the image. Later disks are
   clones of it, made at once. Images that no VM needed for the longest time are deleted when there is no room.

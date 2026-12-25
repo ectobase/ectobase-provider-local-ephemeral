@@ -107,7 +107,7 @@ fit.** Publish the image raw, or as a qcow2 whose layer is not compressed, if th
 | the plugin is not ready: "the records of this boot are missing" | `records.json` was deleted or damaged while the host ran. The plugin cannot tell which disks are in use, and does nothing any more. Drain and restart the host |
 | a VM waits: "pulling the image … failed, and is tried again from …" | the message has the reason, the plugin's log the details. The waits double from 10 seconds up to 10 minutes; a restart of the plugin tries at once |
 | a volume is `Failed` with a reason that begins with `SOURCE_` | its image is no ectobase disk artifact, or is damaged, or is larger than the volume. Make a new volume |
-| a volume with a pull Secret does not become ready | this provider takes public images only, and may read no Secret. The reason is only in the volumeprovider's log ("forbidden") |
+| a volume has `SourcePullFailed`, "pull secret …: the provider may not read it" | this provider takes public images only, and may read no Secret. Take the pull Secret out of the volume, if the image is public |
 | "the disk of attachment … stays: a process has it open" | the VM's process still runs on the host. The disk is deleted once it has ended |
 
 A restart or an update of the plugin touches no running VM. After a restart of the host the plugin deletes every
