@@ -205,13 +205,21 @@ func (b *Backend) Fence(ctx context.Context, req *volumeruntimev1alpha1.FenceReq
 	})
 }
 
-// Unfence ends nothing, as no Fence is about an address. It says who may call.
+// Unfence says whether the epoch of a Fence is on record, and has it recorded if it is
+// forced. That is all there is to end: nothing here blocks a host or a client, as nobody
+// else ever gets the disk that the fenced wrote to. A volume that is gone has nothing
+// left, whoever asks.
 func (b *Backend) Unfence(ctx context.Context, req *volumeruntimev1alpha1.UnfenceRequest) (*volumeruntimev1alpha1.UnfenceResponse, error) {
-	return &volumeruntimev1alpha1.UnfenceResponse{}, b.change(ctx, req.GetVolumeId(), func(v *volume) error {
-		if !v.exists() && req.GetDelegation() != nil {
-			return v.notFound()
+	resp := &volumeruntimev1alpha1.UnfenceResponse{}
+	return resp, b.change(ctx, req.GetVolumeId(), func(v *volume) error {
+		resp.Block, resp.Message = volumeruntimev1alpha1.FenceBlock_FENCE_BLOCK_LIFTED, ""
+		if !v.exists() {
+			return nil
 		}
-		_, err := v.epochs.Unfence(req)
+		fenced, err := v.epochs.Unfence(req)
+		if err == nil && !fenced {
+			resp.Block, resp.Message = volumeruntimev1alpha1.FenceBlock_FENCE_BLOCK_STANDS, "the Fence is not on record yet"
+		}
 		return err
 	})
 }

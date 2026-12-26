@@ -113,6 +113,18 @@ fit.** Publish the image raw, or as a qcow2 whose layer is not compressed, if th
 A restart or an update of the plugin touches no running VM. After a restart of the host the plugin deletes every
 disk before it serves: no VM from before continues.
 
+## When a host is lost
+
+A Fence ends the right of the lost run to the volume, and the VM starts elsewhere with a new disk. Nothing is
+blocked for that, as nobody else ever gets the old disk. So the provider's entry on the Fence (`status.enforcers`)
+says `Lifted` once every provider has done its part, whatever became of the host, and the Fence object does not wait
+for this one.
+Forcing that end (`runtime.ectobase.dev/force-lift`) puts no data of this provider at risk. The other
+providers of the VM may have more to say.
+
+The old disk is deleted on its host, not by the Fence: when the host's computelet lets go of the old run, or when the
+plugin starts after a restart of the host. Until then it takes its room there.
+
 ## Take a host or the provider away
 
 Drain the host first. Its VMs get new disks elsewhere. When no VM is left, the directory can be deleted.
