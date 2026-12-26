@@ -30,6 +30,9 @@ volumeprovider:
   flags:
     allowed-registry: []
     call-timeout: 30s
+    # Requests a second to the API of each cell (cell-api-burst at once).
+    cell-api-burst: 100
+    cell-api-qps: 50
     capacity: ""
     kubeconfig: ""
     leader-elect: true

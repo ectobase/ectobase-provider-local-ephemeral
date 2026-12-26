@@ -447,6 +447,8 @@ spec:
           args:
             - "--call-timeout=30s"
             - "--capacity=100Gi"
+            - "--cell-api-burst=100"
+            - "--cell-api-qps=50"
             - "--cell-certificate-dir=/etc/ectobase/cell-certificate"
             - "--known-cells=/etc/ectobase/known-cells"
             - "--known-cells-configmap=ectobase-providers/ectobase-provider-local-ephemeral-known-cells"
