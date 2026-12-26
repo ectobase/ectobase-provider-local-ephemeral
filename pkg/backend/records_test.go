@@ -28,13 +28,23 @@ import (
 
 const vol = "vol-1"
 
-func publish(att string, epoch int64) *volumeruntimev1alpha1.PublishRequest {
-	return &volumeruntimev1alpha1.PublishRequest{VolumeId: vol, AttachmentId: att, Epoch: epoch, Mode: corev1alpha1.GrantMode_GRANT_MODE_ACTIVE}
+// cell is the cell that create gives the volume to, for its epochs from 101 on.
+var cell = &corev1alpha1.DelegationRef{AssignmentUid: "assignment", CellUid: "cell"}
+
+func attachment(epoch int64) string { return fmt.Sprintf("base.%d", epoch) }
+
+// publish is the cell's Publish at epoch.
+func publish(epoch int64) *volumeruntimev1alpha1.PublishRequest {
+	return &volumeruntimev1alpha1.PublishRequest{VolumeId: vol, AttachmentId: attachment(epoch), Epoch: epoch, Mode: corev1alpha1.GrantMode_GRANT_MODE_ACTIVE, Delegation: cell}
 }
 
 func create(t *testing.T, b *backend.Backend) {
 	t.Helper()
 	if _, err := b.CreateVolume(t.Context(), &volumeruntimev1alpha1.CreateVolumeRequest{VolumeId: vol, SizeBytes: 1 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Delegate(t.Context(), &volumeruntimev1alpha1.DelegateRequest{VolumeId: vol, Delegation: &corev1alpha1.Delegation{
+		AssignmentUid: cell.AssignmentUid, CellUid: cell.CellUid, BaseAttachmentId: "base", BaseEpoch: 100, UpToEpoch: 1000}}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -49,26 +59,26 @@ func record(t *testing.T, c client.Client) *v1alpha1.EphemeralVolumeRecord {
 }
 
 // Two processes serve at once, as at a change of the leader: of two runs that want the
-// volume at one epoch, one gets it.
+// volume, one gets it.
 func TestTwoBackendsAdmitOneHolder(t *testing.T) {
 	c := inMemory(t)
 	bs := []*backend.Backend{backend.New(backend.Options{Client: c, Namespace: "records"}), backend.New(backend.Options{Client: c, Namespace: "records"})}
 	create(t, bs[0])
-	for epoch := int64(1); epoch <= 20; epoch++ {
+	for epoch := int64(101); epoch <= 140; epoch += 2 {
 		var got atomic.Int32
 		var wg sync.WaitGroup
 		for i, b := range bs {
 			wg.Go(func() {
-				if _, err := b.Publish(t.Context(), publish(fmt.Sprintf("att-%d-%d", epoch, i), epoch)); err == nil {
+				if _, err := b.Publish(t.Context(), publish(epoch+int64(i))); err == nil {
 					got.Add(1)
 				}
 			})
 		}
 		wg.Wait()
 		if got.Load() != 1 {
-			t.Fatalf("epoch %d: %d attachments hold the volume, want 1", epoch, got.Load())
+			t.Fatalf("epochs %d and %d: %d attachments hold the volume, want 1", epoch, epoch+1, got.Load())
 		}
-		if _, err := bs[0].Fence(t.Context(), &volumeruntimev1alpha1.FenceRequest{VolumeId: vol, UpToEpoch: epoch}); err != nil {
+		if _, err := bs[0].Fence(t.Context(), &volumeruntimev1alpha1.FenceRequest{VolumeId: vol, UpToEpoch: epoch + 1, Delegation: cell}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -87,14 +97,13 @@ func TestRecordStaysSmall(t *testing.T) {
 	size := func() int { r := record(t, c); return len(r.Spec.Subject.Raw) + 200*len(r.Spec.Attachments) }
 	run := func(epoch int64) {
 		t.Helper()
-		att := fmt.Sprintf("att-%03d", epoch)
 		for range 2 {
 			before := writes.Load()
-			if _, err := b.Publish(t.Context(), publish(att, epoch)); err != nil {
+			if _, err := b.Publish(t.Context(), publish(epoch)); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := b.AuthorizeHost(t.Context(), &volumeruntimev1alpha1.AuthorizeHostRequest{VolumeId: vol, AttachmentId: att, Epoch: epoch, Mode: corev1alpha1.GrantMode_GRANT_MODE_ACTIVE,
-				Host: &corev1alpha1.HostIncarnation{Name: "host", Uid: "host-uid"}, CellUid: "cell", InstanceUid: "instance", MachineEpoch: epoch, BindingRevision: 1}); err != nil {
+			if _, err := b.AuthorizeHost(t.Context(), &volumeruntimev1alpha1.AuthorizeHostRequest{VolumeId: vol, AttachmentId: attachment(epoch), Epoch: epoch, Mode: corev1alpha1.GrantMode_GRANT_MODE_ACTIVE,
+				Host: &corev1alpha1.HostIncarnation{Name: "host", Uid: "host-uid"}, CellUid: cell.CellUid, InstanceUid: "instance", MachineEpoch: epoch, BindingRevision: 1, Delegation: cell}); err != nil {
 				t.Fatal(err)
 			}
 			if n := writes.Load() - before; n != 2 && n != 0 {
@@ -102,10 +111,10 @@ func TestRecordStaysSmall(t *testing.T) {
 			}
 		}
 		before := writes.Load()
-		if _, err := b.Publish(t.Context(), publish(att, epoch)); err != nil || writes.Load() != before {
+		if _, err := b.Publish(t.Context(), publish(epoch)); err != nil || writes.Load() != before {
 			t.Fatalf("a repeated Publish: %v, %d writes", err, writes.Load()-before)
 		}
-		if _, err := b.Unpublish(t.Context(), &volumeruntimev1alpha1.UnpublishRequest{VolumeId: vol, AttachmentId: att, Epoch: epoch}); err != nil {
+		if _, err := b.Unpublish(t.Context(), &volumeruntimev1alpha1.UnpublishRequest{VolumeId: vol, AttachmentId: attachment(epoch), Epoch: epoch, Delegation: cell}); err != nil {
 			t.Fatal(err)
 		}
 	}

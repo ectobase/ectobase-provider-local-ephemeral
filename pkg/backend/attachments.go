@@ -93,7 +93,7 @@ func (b *Backend) AuthorizeHost(ctx context.Context, req *volumeruntimev1alpha1.
 			}
 		}
 		a := v.attachment(id)
-		if a == nil && (!v.exists() || req.GetDelegation() == nil) {
+		if !v.exists() {
 			return status.Errorf(codes.NotFound, "attachment %s is not published", id)
 		}
 		// A cell hears why its attachment is not there.
