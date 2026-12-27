@@ -7,9 +7,13 @@
 # lines are wrapped.
 set -euo pipefail
 
+bin=$(mktemp -d)
+trap 'rm -r "$bin"' EXIT
 for dir in cmd/*/; do
   name=$(basename "$dir")
-  help=$(go run "./$dir" --help 2>&1)
+  # Not with go run: it also prints what it downloads.
+  go build -o "$bin/$name" "./$dir"
+  help=$("$bin/$name" --help 2>&1)
   expand -t 4 <<<"$help" | awk '
     {
       match($0, /^ */); indent = substr($0, 1, RLENGTH); line = indent
