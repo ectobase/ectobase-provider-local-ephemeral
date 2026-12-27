@@ -1,0 +1,90 @@
+usage: ectobase-local-ephemeral-volumeprovider --pool=POOL --capacity=SIZE
+--cell-certificate-dir=DIR --known-cells=DIR --known-cells-configmap=NS/NAME [flags]
+       ectobase-local-ephemeral-volumeprovider probe [--endpoint=unix:///...]
+       [--live] [--timeout=5s]
+       ectobase-local-ephemeral-volumeprovider register --pool=POOL
+       --service-account=NAME [--kubeconfig=PATH]
+flags:
+  -allowed-registry value
+        A host (any port) or host:port that may be reached for an image: the
+        registries, their token services and blob stores; repeatable. None: every
+        host (filter the egress then, as a user names the image).
+  -call-timeout duration
+        How long one ERI call may take. (default 30s)
+  -capacity string
+        Total size of the volumes the pool takes, e.g. 100Ti (required). It is no
+        measure of the room on the hosts: each host refuses a disk that does not
+        fit.
+  -cell-api-burst int
+        Requests this process's clients of each cell may send in a burst above
+        --cell-api-qps. (default 100)
+  -cell-api-qps float
+        Requests per second this process's clients of each cell sustain (client-side
+        rate limit). (default 50)
+  -cell-certificate-dir string
+        Directory with the provider's client certificate for the cells (tls.crt,
+        tls.key), of the CA for providers; it is read again while the provider runs.
+        With it the provider serves every cell that central knows also directly, and
+        goes on, or starts, while central is unreachable. Empty: it connects to no
+        cell.
+  -known-cells string
+        Directory in which the ConfigMap of --known-cells-configmap is mounted: the
+        cells the provider knows when it starts.
+  -known-cells-configmap value
+        ConfigMap in central's Kubernetes, <namespace>/<name>, in which the provider
+        keeps the cells it knows. It has to exist.
+  -kubeconfig string
+        Kubeconfig of central; empty uses the in-cluster config or $KUBECONFIG.
+  -leader-elect
+        Elect a leader, in central and in each cell, so that one volumeprovider per
+        pool is active. (default true)
+  -leader-election-namespace string
+        Namespace of the leader-election Lease in central. (default
+        "ectobase-providers")
+  -metrics-bind-address string
+        Address the metrics endpoint binds to; 0 disables it. (default "0")
+  -plain-http-registry value
+        A registry (host:port) reached over plain HTTP; repeatable.
+  -pool string
+        VolumePool this volumeprovider serves (required).
+  -pool-labels string
+        Topology labels of the VolumePool, as k=v,k2=v2.
+  -provider-lease-namespace string
+        Namespace of the provider Lease in central: the core controller manager's
+        --provider-lease-namespace. (default "ectobase-system")
+  -provisioner string
+        Provisioner of the VolumeClasses the pool serves. (default
+        "local-ephemeral.ectobase.dev")
+  -reachable-from string
+        Label selector over ComputeCell labels: the cells whose hosts run the volume
+        plugin; empty means every cell.
+  -resync-interval duration
+        How often the endpoint is checked and the pool reported. (default 10s)
+  -runtime-endpoint string
+        Unix socket of the VolumeRuntime in this process. (default
+        "unix:///run/ectobase-local-ephemeral/volume-runtime.sock")
+  -state-kubeconfig string
+        Kubeconfig of the API server that holds the EphemeralVolumeRecords; empty:
+        the one of --kubeconfig. While it is away, running VMs go on, but no VM with
+        a local ephemeral disk starts, in any cell. Never change it while there are
+        volumes: the records are not moved.
+  -state-namespace string
+        Namespace of the EphemeralVolumeRecords in that API server. (default
+        "ectobase-providers")
+  -zap-devel
+        Development Mode
+        defaults(encoder=consoleEncoder,logLevel=Debug,stackTraceLevel=Warn).
+        Production Mode
+        defaults(encoder=jsonEncoder,logLevel=Info,stackTraceLevel=Error)
+  -zap-encoder value
+        Zap log encoding (one of 'json' or 'console')
+  -zap-log-level value
+        Zap Level to configure the verbosity of logging. Can be one of 'debug',
+        'info', 'error', 'panic' or any integer value > 0 which corresponds to
+        custom debug levels of increasing verbosity
+  -zap-stacktrace-level value
+        Zap Level at and above which stacktraces are captured (one of 'info',
+        'error', 'panic').
+  -zap-time-encoding value
+        Zap time encoding (one of 'epoch', 'millis', 'nano', 'iso8601', 'rfc3339' or
+        'rfc3339nano'). Defaults to 'epoch'.

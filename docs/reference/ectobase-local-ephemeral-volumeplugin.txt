@@ -1,0 +1,30 @@
+Usage of ectobase-local-ephemeral-volumeplugin:
+  -allowed-registry value
+        A host (any port) or host:port that may be reached for an image: the
+        registries, their token services and blob stores; repeatable. None: every
+        host (filter the egress then, as a user names the image).
+  -capacity string
+        How much the disks and the cached images may take together, each with its
+        full size, e.g. 800Gi. Empty: 95% of the file system.
+  -dir string
+        Directory of the disks, the cached images and the records, on XFS or btrfs.
+        Give it a file system of its own: a guest whose disk finds that file system
+        full gets write errors. (default "/var/lib/ectobase/local-ephemeral")
+  -disk-group string
+        Group (name or id) that may open the disks, for a hypervisor that does not
+        run as root. Empty: root only.
+  -endpoint string
+        Unix socket to serve, in the computelet's --plugin-dir. (default
+        "unix:///run/ectobase/plugins/local-ephemeral-volume-plugin.sock")
+  -log-level value
+        Log level: debug, info, warn or error. (default INFO)
+  -plain-http-registry value
+        A registry (host:port) reached over plain HTTP; repeatable.
+  -prlimit string
+        util-linux prlimit, which runs qemu-img under resource limits. (default
+        "prlimit")
+  -qemu-img string
+        qemu-img binary, for images that are qcow2. (default "qemu-img")
+  -run-dir string
+        Directory that is empty after a restart of the host, for the mark that the
+        plugin began. (default "/run/ectobase")
