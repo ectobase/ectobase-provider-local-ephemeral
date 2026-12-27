@@ -27,6 +27,11 @@ let
     config = {
       Entrypoint = [ "${binary name}/bin/${name}" ];
       User = user;
+      # The registry shows them, and links the image to its repository.
+      Labels = {
+        "org.opencontainers.image.source" = "https://github.com/ectobase/ectobase-provider-local-ephemeral";
+        "org.opencontainers.image.revision" = rev;
+      };
       Env = [
         "PATH=${lib.makeBinPath ([ (binary name) ] ++ tools)}"
         "SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt"
