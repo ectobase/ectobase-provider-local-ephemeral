@@ -244,6 +244,9 @@ func (p *Plugin) Stage(_ context.Context, req *volumepluginv1alpha1.StageRequest
 		if image, err = p.prepare(id, attrs); err != nil {
 			return nil, err
 		}
+		if err := p.dropOver(want.VolumeID, want.Epoch); err != nil {
+			return nil, err
+		}
 	}
 	if err := p.tracker.Acquire(want.VolumeID, id, want.Epoch, mode); err != nil {
 		return nil, err
@@ -388,9 +391,16 @@ func (p *Plugin) Unstage(_ context.Context, req *volumepluginv1alpha1.UnstageReq
 	if a != nil {
 		volumeID = a.VolumeID
 	}
+	if st, ok := p.tracker.Snapshot(volumeID); a == nil && ok && req.GetEpoch() <= st.FencedUpTo {
+		return &volumepluginv1alpha1.UnstageResponse{}, nil // Its epoch is refused already (dropOver).
+	}
 	// From here on it is never staged again, whatever becomes of the disk.
 	p.tracker.Tombstone(volumeID, id)
-	if a == nil || a.Released {
+	if a == nil {
+		p.records.Attachments[id] = &attachment{VolumeID: volumeID, Epoch: req.GetEpoch(), Released: true}
+		return &volumepluginv1alpha1.UnstageResponse{}, p.save()
+	}
+	if a.Released {
 		return &volumepluginv1alpha1.UnstageResponse{}, p.save()
 	}
 	path := p.disk(id)

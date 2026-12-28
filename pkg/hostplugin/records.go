@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -22,8 +24,9 @@ type records struct {
 	BootID string `json:"bootID"`
 	// Subjects are the volumes' epochs and holders (subject.Tracker).
 	Subjects map[string]subject.SubjectState `json:"subjects,omitempty"`
-	// Attachments are those that had a disk in this boot. They are kept until it ends,
-	// as is what the tracker knows of them: none is ever staged again.
+	// Attachments are those of this boot. One that is over stays, as does what the tracker
+	// knows of it, until a later epoch of its volume comes (dropOver): it is never staged
+	// again.
 	Attachments map[string]*attachment `json:"attachments,omitempty"`
 }
 
@@ -35,7 +38,7 @@ type attachment struct {
 	SizeBytes int64  `json:"sizeBytes"`
 	// Digest is that of its image, empty for a disk that began blank.
 	Digest string `json:"digest,omitempty"`
-	// Released: the disk was deleted.
+	// Released: the disk was deleted, or there never was one.
 	Released bool `json:"released,omitempty"`
 }
 
@@ -130,6 +133,39 @@ func (p *Plugin) load() error {
 		return err
 	}
 	return os.WriteFile(p.bootFile(), []byte(p.boot), 0o600)
+}
+
+// dropOver forgets the attachments of a volume that are over, below epoch, which a new one
+// is staged at. Else the records would grow with every run.
+//
+// What stays is one number, the highest epoch forgotten: the tracker's fence watermark,
+// which nothing else raises on a host. It refuses each Stage up to it, as the tombstones
+// did. So it stays below every attachment that still has a disk.
+func (p *Plugin) dropOver(volumeID string, epoch int64) error {
+	st, ok := p.tracker.Snapshot(volumeID)
+	if !ok {
+		return nil
+	}
+	for _, h := range st.Holders {
+		epoch = min(epoch, h.Epoch)
+	}
+	over := map[string]bool{}
+	for id, a := range p.records.Attachments {
+		if a.VolumeID == volumeID && a.Released && a.Epoch > 0 && a.Epoch < epoch {
+			over[id] = true
+			st.FencedUpTo = max(st.FencedUpTo, a.Epoch)
+		}
+	}
+	if len(over) == 0 {
+		return nil
+	}
+	st.ReleasedIDs = slices.DeleteFunc(st.ReleasedIDs, func(id string) bool { return over[id] })
+	st.ReleasedTargets = slices.DeleteFunc(st.ReleasedTargets, func(e int64) bool { return e <= st.FencedUpTo })
+	if err := p.tracker.Restore(volumeID, st); err != nil {
+		return status.Errorf(codes.Internal, "forgetting what is over of volume %s: %v", volumeID, err)
+	}
+	maps.DeleteFunc(p.records.Attachments, func(id string, _ *attachment) bool { return over[id] })
+	return nil
 }
 
 // save writes the records. It replaces the file, so a plugin that is killed leaves the

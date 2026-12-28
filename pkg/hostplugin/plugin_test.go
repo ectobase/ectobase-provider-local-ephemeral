@@ -338,3 +338,59 @@ func TestClone(t *testing.T) {
 	}
 	h.unstaged("vol-1", "att-1", 1)
 }
+
+// A volume that comes back for run after run leaves one record, and no run that is over comes back.
+func TestTheRecordsDoNotGrow(t *testing.T) {
+	h := newHost(t, 20*diskBytes)
+	h.staged("vol-1", "att-0", 1, "")
+	h.unstaged("vol-1", "att-0", 1)
+	for epoch := int64(2); epoch < 40; epoch += 2 {
+		// One that never had a disk comes in between.
+		h.unstaged("vol-1", fmt.Sprint("never-", epoch), epoch)
+		id := fmt.Sprint("att-", epoch)
+		h.staged("vol-1", id, epoch+1, "")
+		h.unstaged("vol-1", id, epoch+1)
+		if n := len(h.p.records.Attachments); n != 1 {
+			t.Fatalf("after epoch %d: %d records, want that of the last run", epoch+1, n)
+		}
+		if st := h.p.records.Subjects["vol-1"]; len(st.ReleasedIDs) != 1 {
+			t.Fatalf("after epoch %d the tracker keeps %v", epoch+1, st.ReleasedIDs)
+		}
+	}
+	for range 2 {
+		for id, epoch := range map[string]int64{"att-0": 1, "never-2": 2, "att-2": 3, "att-38": 39} {
+			if _, err := h.stage(h.request("vol-1", id, epoch, "")); err == nil {
+				t.Fatalf("%s, which is over, was staged again", id)
+			}
+			h.unstaged("vol-1", id, epoch)
+		}
+		if n := len(h.p.records.Attachments); n != 1 {
+			t.Fatalf("a late Unstage of what is forgotten left %d records", n)
+		}
+		h.start()
+	}
+}
+
+// A run whose disk is still here is not forgotten for a later one.
+func TestADiskInUseIsNotForgotten(t *testing.T) {
+	h := newHost(t, 20*diskBytes)
+	guest, err := os.OpenFile(h.staged("vol-1", "att-1", 1, ""), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.unstage("vol-1", "att-1", 1); status.Code(err) != codes.Unavailable {
+		t.Fatalf("Unstage of a disk in use: %v, want Unavailable", err)
+	}
+	h.staged("vol-1", "att-2", 2, "")
+	if err := guest.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h.start()
+	if left := h.files("disks"); len(left) != 2 {
+		t.Fatalf("the disks %v, want both", left)
+	}
+	h.unstaged("vol-1", "att-1", 1)
+	if left := h.files("disks"); len(left) != 1 {
+		t.Fatalf("the disks %v, want that of the second run", left)
+	}
+}
