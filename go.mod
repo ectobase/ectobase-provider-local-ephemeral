@@ -14,8 +14,8 @@ tool (
 replace go.opendefense.cloud/kit => github.com/trevex/apiserver-kit v0.0.0-20261228181021-773512250330
 
 require (
-	github.com/ectobase/ectobase v0.0.0-20261228202613-5ad083ff95b9
-	github.com/ectobase/ectobase/eri v0.0.0-20261228202613-5ad083ff95b9
+	github.com/ectobase/ectobase v0.0.0-20261229121901-ec6527b8c2e0
+	github.com/ectobase/ectobase/eri v0.0.0-20261229121901-ec6527b8c2e0
 	golang.org/x/sys v0.51.0
 	google.golang.org/grpc v1.86.0
 	k8s.io/api v0.37.3
